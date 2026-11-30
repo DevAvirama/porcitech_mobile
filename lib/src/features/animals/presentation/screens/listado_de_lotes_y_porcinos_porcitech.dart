@@ -116,6 +116,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: razaSelected,
                               decoration: const InputDecoration(
                                 labelText: 'Raza',
@@ -135,6 +136,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: sexoSelected,
                               decoration: const InputDecoration(
                                 labelText: 'Sexo',
@@ -156,6 +158,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: estadoSelected,
                               decoration: const InputDecoration(
                                 labelText: 'Estado Productivo',
@@ -163,9 +166,12 @@ class _ListadoDeLotesYPorcinosPorcitechState
                               ),
                               items: const [
                                 DropdownMenuItem(value: 'engorde', child: Text('Engorde / Ceba')),
-                                DropdownMenuItem(value: 'lactancia', child: Text('Lactancia')),
-                                DropdownMenuItem(value: 'reproduccion', child: Text('Reproducción')),
+                                DropdownMenuItem(value: 'lactante', child: Text('Lactancia')),
+                                DropdownMenuItem(value: 'gestacion', child: Text('Gestación')),
+                                DropdownMenuItem(value: 'precebo', child: Text('Precebo')),
+                                DropdownMenuItem(value: 'levante', child: Text('Levante')),
                                 DropdownMenuItem(value: 'cuarentena', child: Text('Cuarentena')),
+                                DropdownMenuItem(value: 'activo', child: Text('Activo')),
                               ],
                               onChanged: (val) {
                                 if (val != null) setModalState(() => estadoSelected = val);
@@ -189,6 +195,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<LoteEntity>(
+                        isExpanded: true,
                         initialValue: selectedLote,
                         decoration: const InputDecoration(
                           labelText: 'Asignar a Corral Activo',
@@ -225,7 +232,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                                 sexo: sexoSelected,
                                 fechaNacimiento:
                                     DateTime.now().subtract(const Duration(days: 45)),
-                                loteId: selectedLote?.id ?? 1,
+                                loteId: selectedLote?.id ?? '',
                                 corralUuid: selectedLote?.uuid,
                                 estado: estadoSelected,
                                 pesoInicialKg: peso ?? 0.0,
@@ -249,7 +256,10 @@ class _ListadoDeLotesYPorcinosPorcitechState
           },
         );
       },
-    );
+    ).whenComplete(() {
+      codigoController.dispose();
+      pesoController.dispose();
+    });
   }
 
   void _showAddCorralDialog() {
@@ -327,6 +337,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
+                              isExpanded: true,
                               initialValue: faseSelected,
                               decoration: const InputDecoration(
                                 labelText: 'Fase Productiva',
@@ -399,7 +410,11 @@ class _ListadoDeLotesYPorcinosPorcitechState
           },
         );
       },
-    );
+    ).whenComplete(() {
+      codigoController.dispose();
+      nombreController.dispose();
+      capacidadController.dispose();
+    });
   }
 
   @override

@@ -84,7 +84,7 @@ class _AlimentacionEInventarioPorcitechState
     }
 
     final ok = await ref.read(feedingNotifierProvider.notifier).registrarRacion(
-          corralUuid: corral.uuid ?? corral.id.toString(),
+          corralUuid: corral.uuid ?? corral.id,
           corralCodigo: corral.codigo,
           alimentoItemId: alimento.id,
           alimentoNombre: alimento.nombre,
@@ -154,10 +154,14 @@ class _AlimentacionEInventarioPorcitechState
     List<LoteEntity> lotes,
     List<InventoryItemEntity> alimentos,
   ) {
-    final corralActivo =
-        _corralSeleccionado ?? (lotes.isNotEmpty ? lotes.first : null);
-    final alimentoActivo =
-        _alimentoSeleccionado ?? (alimentos.isNotEmpty ? alimentos.first : null);
+    final corralActivo = lotes.cast<LoteEntity?>().firstWhere(
+          (l) => l?.id == _corralSeleccionado?.id,
+          orElse: () => lotes.isNotEmpty ? lotes.first : null,
+        );
+    final alimentoActivo = alimentos.cast<InventoryItemEntity?>().firstWhere(
+          (a) => a?.id == _alimentoSeleccionado?.id,
+          orElse: () => alimentos.isNotEmpty ? alimentos.first : null,
+        );
 
     return RefreshIndicator(
       color: AppColors.senaGreen,
@@ -221,6 +225,7 @@ class _AlimentacionEInventarioPorcitechState
                     const SizedBox(height: 16),
                     if (lotes.isNotEmpty)
                       DropdownButtonFormField<LoteEntity>(
+                        isExpanded: true,
                         initialValue: corralActivo,
                         decoration: const InputDecoration(
                           labelText: 'Corral de Destino',
@@ -230,7 +235,11 @@ class _AlimentacionEInventarioPorcitechState
                             .map(
                               (l) => DropdownMenuItem(
                                 value: l,
-                                child: Text('${l.codigo} • ${l.nombre}'),
+                                child: Text(
+                                  '${l.codigo} • ${l.nombre}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             )
                             .toList(),
@@ -240,6 +249,7 @@ class _AlimentacionEInventarioPorcitechState
                     const SizedBox(height: 14),
                     if (alimentos.isNotEmpty)
                       DropdownButtonFormField<InventoryItemEntity>(
+                        isExpanded: true,
                         initialValue: alimentoActivo,
                         decoration: const InputDecoration(
                           labelText: 'Alimento / Insumo de Bodega',
@@ -250,7 +260,8 @@ class _AlimentacionEInventarioPorcitechState
                               (a) => DropdownMenuItem(
                                 value: a,
                                 child: Text(
-                                  '${a.nombre} (${a.stockActual.toStringAsFixed(0)} ${a.unidadMedida})',
+                                  '${a.nombre} · ${a.stockActual.toStringAsFixed(0)} ${a.unidadMedida}',
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),

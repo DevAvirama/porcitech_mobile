@@ -91,6 +91,7 @@ class DioClient {
     required FormData formData,
     ProgressCallback? onSendProgress,
     CancelToken? cancelToken,
+    Duration? timeout,
   }) async {
     await _checkNetwork();
     try {
@@ -99,6 +100,8 @@ class DioClient {
         data: formData,
         options: Options(
           contentType: 'multipart/form-data',
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
         ),
         onSendProgress: onSendProgress,
         cancelToken: cancelToken,
@@ -163,18 +166,30 @@ class DioClient {
   }
 
   AppException _handleDioError(DioException error) {
+    // D1: la petición llegó completa y no hubo respuesta a tiempo. El servidor
+    // pudo registrarla: no es "sin red" y no se encola automáticamente.
+    if (error.type == DioExceptionType.receiveTimeout) {
+      return const ResponseTimeoutException();
+    }
+    // No se pudo conectar o no se terminó de enviar el cuerpo: el servidor no
+    // recibió la petición completa, así que se puede encolar sin riesgo.
     if (error.type == DioExceptionType.connectionTimeout ||
-        error.type == DioExceptionType.receiveTimeout ||
         error.type == DioExceptionType.sendTimeout ||
-        error.type == DioExceptionType.connectionError) {
-      return const NoInternetException('Tiempo de espera agotado. Verifique la antena o router en el galpón.');
+        error.type == DioExceptionType.connectionError ||
+        (error.type == DioExceptionType.unknown && error.error is SocketException)) {
+      return const NoInternetException(
+        'No se pudo conectar con el servidor. Verifique la antena o router en el galpón.',
+      );
     }
 
     final statusCode = error.response?.statusCode;
     final dynamic responseData = error.response?.data;
-    String message = 'Ocurrió un error en la comunicación con FastAPI.';
+    String message = 'Ocurrió un error al comunicarse con el servidor.';
+    String? codigo;
 
     if (responseData is Map<String, dynamic>) {
+      // V9: `ErrorConCodigo` = {detail, codigo, motivo_rechazo?}.
+      codigo = (responseData['codigo'] ?? responseData['motivo_rechazo'])?.toString();
       if (responseData.containsKey('detail')) {
         final detail = responseData['detail'];
         if (detail is String) {
@@ -193,19 +208,16 @@ class DioClient {
 
     switch (statusCode) {
       case HttpStatus.badRequest:
-        return BadRequestException(message, statusCode);
+      case HttpStatus.unprocessableEntity:
+        return BadRequestException(message, statusCode, codigo);
       case HttpStatus.unauthorized:
-        return UnauthorizedException(message, statusCode);
+        return UnauthorizedException(message, statusCode, codigo);
       case HttpStatus.forbidden:
-        return ForbiddenException(message, statusCode);
+        return ForbiddenException(message, statusCode, codigo);
       case HttpStatus.notFound:
-        return NotFoundException(message, statusCode);
-      case HttpStatus.internalServerError:
-      case HttpStatus.badGateway:
-      case HttpStatus.serviceUnavailable:
-        return ServerException(message, statusCode);
+        return NotFoundException(message, statusCode, codigo);
       default:
-        return ServerException(message, statusCode);
+        return ServerException(message, statusCode, codigo);
     }
   }
 }

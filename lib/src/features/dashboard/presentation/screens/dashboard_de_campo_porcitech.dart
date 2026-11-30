@@ -40,40 +40,8 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        titleSpacing: 12,
-        title: Row(
-          children: [
-            const BrandMark(compact: true),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    authState.user?.name ?? 'Operación de Campo',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.senaBlue,
-                    ),
-                  ),
-                  Text(
-                    '${(authState.user?.role ?? 'Operario').toUpperCase()} • ${authState.user?.granja ?? 'Unidad Porcina SENA'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.slateMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+        titleSpacing: 14,
+        title: const BrandMark(compact: true, logoHeight: 30, fontSize: 19),
         actions: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -124,6 +92,51 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // --- Cabecera de operario sin compresión en AppBar ---
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor: AppColors.senaBlue.withValues(alpha: 0.1),
+                      child: const Icon(
+                        Icons.person_rounded,
+                        color: AppColors.senaBlue,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            authState.user?.name ?? 'Operación de Campo',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.senaBlue,
+                            ),
+                          ),
+                          Text(
+                            '${(authState.user?.role ?? 'Operario').toUpperCase()} • ${authState.user?.granja ?? 'Unidad Porcina SENA'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.slateMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               // --- Banner de Cola Pendiente si hay registros offline ---
               if (summary != null && summary.registrosPendientesSync > 0) ...[
                 Container(
@@ -242,6 +255,88 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
               ),
               const SizedBox(height: 22),
 
+              // --- RESUMEN DE LA JORNADA (HU36 - Funciona Offline) ---
+              if (summary != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Resumen de la Jornada',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.senaBlue,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: isOffline ? AppColors.warningLight : AppColors.mintSoft,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              isOffline ? 'Caché Offline' : 'En Tiempo Real',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: isOffline
+                                    ? AppColors.warningOrange
+                                    : AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildDayTaskBadge(
+                              label: 'Retiros Vigentes',
+                              count: summary.alertasSanitarias,
+                              color: AppColors.alertRedDark,
+                              bgColor: AppColors.alertRedLight,
+                              onTap: onOpenSanidad,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildDayTaskBadge(
+                              label: 'Partos / Gestación',
+                              count: summary.hembrasGestacion,
+                              color: const Color(0xFF7E22CE),
+                              bgColor: const Color(0xFFF3E8FF),
+                              onTap: onOpenPartos,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildDayTaskBadge(
+                              label: 'Por Sincronizar',
+                              count: summary.registrosPendientesSync,
+                              color: AppColors.warningOrange,
+                              bgColor: AppColors.warningLight,
+                              onTap: onOpenAjustes,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+
               // --- MÉTRICAS PRINCIPALES DEL GALPÓN ---
               const Text(
                 'Indicadores Operativos del Hato',
@@ -344,7 +439,7 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
                 physics: const NeverScrollableScrollPhysics(),
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: 1.2,
+                childAspectRatio: 1.05,
                 children: [
                   _buildQuickAccessCard(
                     title: 'Pesaje y Visión IA',
@@ -382,8 +477,8 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
                     onTap: onOpenLotes,
                   ),
                   _buildQuickAccessCard(
-                    title: 'Sincronización Offline',
-                    description: 'Cola local y estado del servidor FastAPI',
+                    title: 'Sincronización',
+                    description: 'Registros guardados en el dispositivo y estado de red',
                     icon: Icons.cloud_sync_rounded,
                     color: AppColors.secondary,
                     onTap: onOpenAjustes,
@@ -650,6 +745,50 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDayTaskBadge({
+    required String label,
+    required int count,
+    required Color color,
+    required Color bgColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

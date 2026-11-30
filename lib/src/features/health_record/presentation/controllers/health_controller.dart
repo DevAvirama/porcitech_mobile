@@ -65,11 +65,11 @@ class HealthNotifier extends Notifier<HealthState> {
 
   HealthRepository get _repository => ref.read(healthRepositoryProvider);
 
-  Future<void> loadSanidadData({String? animalUuid}) async {
+  Future<void> loadSanidadData({String? animalUuid, String? corralId}) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     final tratRes = await _repository.getTratamientos(animalUuid: animalUuid);
     final alertRes = await _repository.getAlertasRetiro();
-    final protoRes = await _repository.getProtocolosBioseguridad();
+    final protoRes = await _repository.getProtocolosBioseguridad(corralId: corralId);
 
     state = state.copyWith(
       isLoading: false,
@@ -80,7 +80,7 @@ class HealthNotifier extends Notifier<HealthState> {
   }
 
   Future<bool> registrarEvento({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -131,7 +131,12 @@ class HealthNotifier extends Notifier<HealthState> {
     );
   }
 
-  Future<void> toggleProtocolo(String protocoloId, bool cumplido) async {
+  Future<void> toggleProtocolo(
+    String protocoloId,
+    bool cumplido, {
+    String? corralId,
+    String? observaciones,
+  }) async {
     final updated = state.protocolos.map((p) {
       if (p.id == protocoloId) {
         return p.copyWith(cumplidoHoy: cumplido);
@@ -140,9 +145,24 @@ class HealthNotifier extends Notifier<HealthState> {
     }).toList();
     state = state.copyWith(protocolos: updated);
 
-    await _repository.toggleProtocoloBioseguridad(
+    final result = await _repository.toggleProtocoloBioseguridad(
       protocoloId: protocoloId,
       cumplido: cumplido,
+      corralId: corralId,
+      observaciones: observaciones,
+    );
+    result.fold(
+      (failure) {
+        // Revertir el cambio optimista si el servidor rechazó el registro (4xx).
+        final reverted = state.protocolos.map((p) {
+          if (p.id == protocoloId) {
+            return p.copyWith(cumplidoHoy: !cumplido);
+          }
+          return p;
+        }).toList();
+        state = state.copyWith(protocolos: reverted, errorMessage: failure.message);
+      },
+      (_) {},
     );
   }
 }

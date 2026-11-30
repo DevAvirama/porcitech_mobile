@@ -16,11 +16,15 @@ class PesoHistoricoItem extends Equatable {
 }
 
 /// Entidad inmutable que modela al porcino con trazabilidad zootécnica completa.
-/// Los aretes de identificación visual (código) son amigables para el operario,
-/// conservando los UUIDs reales de PostgreSQL para las operaciones REST con FastAPI.
+/// Los aretes de identificación visual (código) son amigables para el operario.
+///
+/// Identidad (D8): [id] es siempre un UUID en texto. Es el UUID de PostgreSQL
+/// cuando el servidor ya conoce al animal, o un UUID v4 local mientras el
+/// registro creado sin conexión espera en la cola. [uuid] es el UUID del
+/// servidor (`null` mientras el animal solo existe en el teléfono).
 class PorcinoEntity extends Equatable {
-  final int id;
-  final String? uuid; // UUID original en PostgreSQL / FastAPI
+  final String id;
+  final String? uuid; // UUID en PostgreSQL / FastAPI (null si solo es local)
   final String? corralUuid; // UUID del corral asignado en PostgreSQL
   final String codigo; // Arete de campo (ej: POR-4092, CERDA-H-104)
   final String? codigoQr; // Código QR de trazabilidad (ej: QR-POR-4092)
@@ -28,7 +32,7 @@ class PorcinoEntity extends Equatable {
   final String raza; // Landrace, Large White, Pietrain, Duroc
   final String sexo; // 'Hembra' | 'Macho' | 'Macho Castrado'
   final DateTime fechaNacimiento;
-  final int loteId;
+  final String loteId; // id del corral (UUID del servidor o UUID local); '' sin corral
   final String loteNombre;
   final double pesoActual;
   final String estadoSanitario; // 'Sano', 'Enfermo', 'En Tratamiento', 'Retiro Farmacológico'
@@ -73,6 +77,10 @@ class PorcinoEntity extends Equatable {
           edadEnDias >= 180);
   bool get tieneRetiroFarmacologicoActivo => diasRetiroRestantes > 0;
 
+  /// `true` mientras el animal fue creado sin conexión y el servidor aún no
+  /// le asignó su UUID.
+  bool get pendienteDeSincronizar => uuid == null || uuid!.isEmpty;
+
   @override
   List<Object?> get props => [
         id,
@@ -99,8 +107,9 @@ class PorcinoEntity extends Equatable {
 }
 
 /// Entidad inmutable que representa un Corral / Lote de animales en galpón.
+/// [id] es un UUID en texto (del servidor o local); [uuid] es el del servidor.
 class LoteEntity extends Equatable {
-  final int id;
+  final String id;
   final String? uuid;
   final String codigo;
   final String nombre;

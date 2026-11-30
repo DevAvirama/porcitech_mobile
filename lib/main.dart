@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/core/di/core_providers.dart';
+import 'src/core/storage/migracion_cache_v2.dart';
 import 'src/core/theme/app_theme.dart';
 import 'src/core/widgets/porcino_picker_sheet.dart';
+import 'src/core/widgets/porcitech_splash_screen.dart';
 import 'src/features/animals/domain/entities/porcino_entity.dart';
 import 'src/features/animals/presentation/controllers/animals_controller.dart';
 import 'src/features/animals/presentation/screens/detalle_porcino_4092_porcitech.dart';
@@ -17,6 +19,7 @@ import 'src/features/dashboard/presentation/screens/dashboard_de_campo_porcitech
 import 'src/features/feeding/presentation/screens/alimentacion_e_inventario_porcitech.dart';
 import 'src/features/health_record/presentation/screens/registro_de_vacunacion_porcitech.dart';
 import 'src/features/reproduction/presentation/screens/registro_de_parto_cerda_h_104.dart';
+import 'src/features/sync/presentation/controllers/sync_controller.dart';
 import 'src/features/sync/presentation/screens/ajustes_de_cuenta_porcitech.dart';
 import 'src/features/weight_estimation/presentation/screens/captura_cenital_screen.dart';
 import 'src/features/weight_estimation/presentation/screens/registrar_pesaje_porcitech.dart';
@@ -33,6 +36,16 @@ Future<void> main() async {
   // Inicialización de persistencia local previa a la inyección
   final sharedPreferences = await SharedPreferences.getInstance();
 
+  // D8: migración única de caché y cola offline a identidad UUID (esquema v2).
+  // Debe terminar antes de crear SyncNotifier, que lee la cola al iniciar.
+  try {
+    final resultado = await MigracionCacheV2(sharedPreferences).ejecutar();
+    if (resultado.ejecutada) debugPrint('[PorciTech] $resultado');
+  } catch (e, st) {
+    // Sin versión 2 guardada, la migración se reintenta en el próximo arranque.
+    debugPrint('[PorciTech] Migración de caché v2 fallida: $e\n$st');
+  }
+
   runApp(
     ProviderScope(
       overrides: [
@@ -44,16 +57,46 @@ Future<void> main() async {
 }
 
 /// Aplicación principal de PorciTech (Sistema Integral de Gestión Porcina SENA).
-class PorciTechApp extends ConsumerWidget {
-  const PorciTechApp({super.key});
+class PorciTechApp extends ConsumerStatefulWidget {
+  final bool showSplash;
+
+  const PorciTechApp({
+    super.key,
+    this.showSplash = true,
+  });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PorciTechApp> createState() => _PorciTechAppState();
+}
+
+class _PorciTechAppState extends ConsumerState<PorciTechApp> {
+  late bool _showingSplash = widget.showSplash;
+
+  @override
+  Widget build(BuildContext context) {
     return MaterialApp(
       title: 'SENA • PorciTech Mobile',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: const RootNavigationCoordinator(),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 450),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: child,
+        ),
+        child: _showingSplash
+            ? PorciTechSplashScreen(
+                key: const ValueKey('splash'),
+                onComplete: () {
+                  if (mounted) {
+                    setState(() => _showingSplash = false);
+                  }
+                },
+              )
+            : const RootNavigationCoordinator(key: ValueKey('root')),
+      ),
     );
   }
 }
@@ -89,28 +132,31 @@ class MainDashboardFlow extends ConsumerStatefulWidget {
 class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
   PorcinoEntity? _activePorcino;
 
-  PorcinoEntity _fallbackPorcino({bool female = false}) {
+  /// Devuelve un animal real del hato para abrir un formulario. Nunca inventa datos:
+  /// si no hay animales (o no hay hembras para partos) informa al operario y devuelve null.
+  PorcinoEntity? _fallbackPorcino({bool female = false}) {
     final all = ref.read(animalsNotifierProvider).porcinos;
+    PorcinoEntity? candidate;
     if (female) {
-      final sow = all.where((p) => p.sexo.toLowerCase() == 'hembra').firstOrNull;
-      if (sow != null) return sow;
+      final active = _activePorcino;
+      candidate = (active != null && active.sexo.toLowerCase() == 'hembra')
+          ? active
+          : all.where((p) => p.sexo.toLowerCase() == 'hembra').firstOrNull;
+    } else {
+      candidate = _activePorcino ?? all.firstOrNull;
     }
-    if (_activePorcino != null) return _activePorcino!;
-    if (all.isNotEmpty) return all.first;
-    return PorcinoEntity(
-      id: 4092,
-      codigo: female ? 'CERDA-H-104' : 'POR-4092',
-      raza: female ? 'Landrace' : 'Landrace x Pietrain',
-      sexo: female ? 'Hembra' : 'Macho',
-      fechaNacimiento: DateTime.now().subtract(const Duration(days: 145)),
-      loteId: 1,
-      loteNombre: female ? 'Corral Gestación' : 'Corral Ceba',
-      pesoActual: female ? 210.0 : 82.5,
-      estadoSanitario: 'Sano',
-      fase: female ? 'Gestación' : 'Ceba',
-      gdpActualGramoDia: 820.0,
-      diasEnFase: 65,
-    );
+    if (candidate == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            female
+                ? 'No hay hembras registradas. Registre o descargue el catálogo del hato primero.'
+                : 'No hay animales registrados. Registre o descargue el catálogo del hato primero.',
+          ),
+        ),
+      );
+    }
+    return candidate;
   }
 
   void _navigateTo(Widget screen) {
@@ -183,6 +229,8 @@ class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
 
   @override
   Widget build(BuildContext context) {
+    // Mantener activo SyncNotifier para auto-sincronización al recuperar conectividad
+    ref.watch(syncNotifierProvider);
     return DashboardDeCampoPorcitech(
       onScanQr: _openScanner,
       onOpenPesaje: _selectAndOpenPesaje,
@@ -221,26 +269,20 @@ class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
     );
   }
 
-  void _openPesajeScreen(PorcinoEntity? porcino, {double? initialWeight}) {
+  void _openPesajeScreen(PorcinoEntity? porcino) {
     final target = porcino ?? _fallbackPorcino();
+    if (target == null) return;
     _navigateTo(
       RegistrarPesajePorcitech(
         porcino: target,
-        initialWeight: initialWeight,
-        onOpenCapturaIa: () {
-          _navigateTo(
-            CapturaCenitalScreen(
-              porcino: target,
-              onPesoAplicado: (pesoEstimado) {
-                ref.read(animalsNotifierProvider.notifier).fetchPorcinos();
-                Navigator.of(context).pop();
-                _openPesajeScreen(target, initialWeight: pesoEstimado);
-              },
-            ),
-          );
+        // D3: la foto es una referencia; al volver, el operario sigue en el
+        // mismo formulario y digita el peso de la báscula.
+        onOpenCapturaIa: (seleccionado) {
+          _navigateTo(CapturaCenitalScreen(porcino: seleccionado));
         },
         onPesajeGuardado: () {
           ref.read(animalsNotifierProvider.notifier).fetchPorcinos();
+          ref.read(syncNotifierProvider.notifier).refreshQueue();
           Navigator.of(context).pop();
         },
       ),
@@ -249,11 +291,13 @@ class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
 
   void _openSanidadScreen(PorcinoEntity? porcino) {
     final target = porcino ?? _fallbackPorcino();
+    if (target == null) return;
     _navigateTo(
       RegistroDeVacunacionPorcitech(
         porcino: target,
         onEventoGuardado: () {
           ref.read(animalsNotifierProvider.notifier).fetchPorcinos();
+          ref.read(syncNotifierProvider.notifier).refreshQueue();
           Navigator.of(context).pop();
         },
       ),
@@ -262,6 +306,7 @@ class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
 
   void _openPartoScreen(PorcinoEntity? sow) {
     final target = sow ?? _fallbackPorcino(female: true);
+    if (target == null) return;
     _navigateTo(
       RegistroDePartoCerdaH104(
         cerda: target,

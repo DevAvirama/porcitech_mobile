@@ -1,15 +1,17 @@
 import '../../domain/entities/porcino_entity.dart';
 
+/// Corral / lote con identidad UUID en texto (D8).
+///
+/// Formato en caché (`porcitech_cached_lotes`, esquema v2): `id` es el UUID del
+/// servidor o un UUID v4 local; `uuid` es el del servidor (`null` si el corral
+/// se creó sin conexión y aún no se sincroniza); `local_ref` y `legacy_int_id`
+/// solo existen en corrales creados en el teléfono.
 class LoteModel extends LoteEntity {
-  static final Map<int, String> _uuidRegistry = <int, String>{};
+  /// UUID v4 local con el que la cola offline se refiere a este corral.
+  final String? localRef;
 
-  static String? resolveUuid(int id) => _uuidRegistry[id];
-
-  static void registerUuid(int id, String? uuid) {
-    if (uuid != null && uuid.isNotEmpty) {
-      _uuidRegistry[id] = uuid;
-    }
-  }
+  /// ID entero que tenía el corral en el esquema v1 (solo trazabilidad).
+  final int? legacyIntId;
 
   const LoteModel({
     required super.id,
@@ -22,31 +24,17 @@ class LoteModel extends LoteEntity {
     required super.pesoPromedio,
     required super.galpon,
     super.activo = true,
+    this.localRef,
+    this.legacyIntId,
   });
 
   factory LoteModel.fromJson(Map<String, dynamic> json) {
-    int parsedId = 1;
-    String? rawUuid = json['uuid']?.toString().trim();
-    final rawId = json['id'];
-    if (rawId is int) {
-      parsedId = rawId;
-    } else if (rawId != null) {
-      final idStr = rawId.toString().trim();
-      final asInt = int.tryParse(idStr);
-      if (asInt != null) {
-        parsedId = asInt;
-      } else {
-        rawUuid = idStr;
-        final hexClean = idStr.replaceAll('-', '');
-        if (hexClean.length >= 8) {
-          parsedId =
-              int.tryParse(hexClean.substring(0, 8), radix: 16) ?? idStr.hashCode.abs();
-        } else if (idStr.isNotEmpty) {
-          parsedId = idStr.hashCode.abs();
-        }
-      }
-    }
-    registerUuid(parsedId, rawUuid);
+    final id = json['id']?.toString().trim() ?? '';
+    // Las respuestas del servidor solo traen `id` (UUID); la caché v2 escribe
+    // siempre `uuid` (null para corrales que solo existen en el teléfono).
+    final String? uuid = json.containsKey('uuid')
+        ? _textoNoVacio(json['uuid'])
+        : _textoNoVacio(id);
 
     final codigo = json['codigo'] as String? ?? 'COR-01';
     final descripcion = json['descripcion'] as String? ??
@@ -55,8 +43,8 @@ class LoteModel extends LoteEntity {
         codigo;
 
     return LoteModel(
-      id: parsedId,
-      uuid: rawUuid,
+      id: id.isNotEmpty ? id : (uuid ?? ''),
+      uuid: uuid,
       codigo: codigo,
       nombre: descripcion,
       fase: json['fase'] as String? ?? json['tipo_etapa'] as String? ?? 'ceba',
@@ -70,13 +58,22 @@ class LoteModel extends LoteEntity {
           0.0,
       galpon: descripcion,
       activo: json['activo'] as bool? ?? true,
+      localRef: _textoNoVacio(json['local_ref']),
+      legacyIntId: (json['legacy_int_id'] as num?)?.toInt(),
     );
+  }
+
+  static String? _textoNoVacio(dynamic raw) {
+    final v = raw?.toString().trim();
+    return (v == null || v.isEmpty) ? null : v;
   }
 
   Map<String, dynamic> toJson() {
     return {
-      'id': uuid ?? id,
+      'id': id,
       'uuid': uuid,
+      'local_ref': ?localRef,
+      'legacy_int_id': ?legacyIntId,
       'codigo': codigo,
       'descripcion': nombre,
       'nombre': nombre,

@@ -1,9 +1,9 @@
 import 'package:equatable/equatable.dart';
 
 class HealthEventEntity extends Equatable {
-  final int? id;
+  final String? id;
   final String? uuid;
-  final int porcinoId;
+  final String porcinoId; // UUID del animal (servidor o local); '' si no aplica
   final String? animalUuid;
   final String? animalArete;
   final String? corralCodigo;

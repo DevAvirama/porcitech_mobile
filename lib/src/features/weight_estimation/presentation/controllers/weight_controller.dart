@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
+import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/repositories/weight_repository_impl.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
 
 final weightRemoteDataSourceProvider = Provider<WeightRemoteDataSource>((ref) {
   final dioClient = ref.watch(dioClientProvider);
@@ -17,6 +20,11 @@ final weightRepositoryProvider = Provider<WeightRepository>((ref) {
   return WeightRepositoryImpl(remoteDataSource: remote, cacheService: cache);
 });
 
+/// Límites de peso del servidor (D7); con respaldo 0,5–500 kg sin red.
+final limitesPesajeProvider = FutureProvider<LimitesPesaje>((ref) {
+  return ref.watch(weightRepositoryProvider).obtenerLimitesPesaje();
+});
+
 class WeightState {
   final bool isLoading;
   final WeightRecordEntity? lastRecord;
@@ -24,12 +32,17 @@ class WeightState {
   final String? errorMessage;
   final bool isSuccess;
 
+  /// D1: `id_local` del último envío sin respuesta a tiempo; la UI ofrece
+  /// "Reintentar" con este mismo valor. Se limpia en cada operación.
+  final String? idLocalPendiente;
+
   const WeightState({
     this.isLoading = false,
     this.lastRecord,
     this.iaResult,
     this.errorMessage,
     this.isSuccess = false,
+    this.idLocalPendiente,
   });
 
   WeightState copyWith({
@@ -38,6 +51,7 @@ class WeightState {
     IaWeightEstimationResult? iaResult,
     String? errorMessage,
     bool? isSuccess,
+    String? idLocalPendiente,
   }) {
     return WeightState(
       isLoading: isLoading ?? this.isLoading,
@@ -45,6 +59,7 @@ class WeightState {
       iaResult: iaResult ?? this.iaResult,
       errorMessage: errorMessage,
       isSuccess: isSuccess ?? this.isSuccess,
+      idLocalPendiente: idLocalPendiente,
     );
   }
 }
@@ -56,13 +71,14 @@ class WeightNotifier extends Notifier<WeightState> {
   WeightRepository get _repository => ref.read(weightRepositoryProvider);
 
   Future<bool> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null, isSuccess: false);
     final result = await _repository.registrarPesaje(
@@ -73,11 +89,17 @@ class WeightNotifier extends Notifier<WeightState> {
       fecha: fecha,
       tipo: tipo,
       observaciones: observaciones,
+      idLocal: idLocal,
     );
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: failure.message);
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: mensajeParaFallo(failure),
+          idLocalPendiente:
+              failure is RespuestaPendienteFailure ? failure.idLocal : null,
+        );
         return false;
       },
       (record) {
@@ -88,11 +110,13 @@ class WeightNotifier extends Notifier<WeightState> {
   }
 
   Future<IaWeightEstimationResult?> estimarConIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imageFile,
     bool persistir = true,
+    DateTime? tiempoCaptura,
+    String? idLocal,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     final result = await _repository.estimarPesoPorIa(
@@ -101,11 +125,18 @@ class WeightNotifier extends Notifier<WeightState> {
       corralUuid: corralUuid,
       imagenCenital: imageFile,
       persistir: persistir,
+      tiempoCaptura: tiempoCaptura,
+      idLocal: idLocal,
     );
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: failure.message);
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: mensajeParaFallo(failure),
+          idLocalPendiente:
+              failure is RespuestaPendienteFailure ? failure.idLocal : null,
+        );
         return null;
       },
       (res) {

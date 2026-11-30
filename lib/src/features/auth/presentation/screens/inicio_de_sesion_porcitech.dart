@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
@@ -48,10 +49,83 @@ class _InicioDeSesionPorcitechState
     }
   }
 
+  Future<void> _showServerConfigDialog(String currentUrl) async {
+    final currentHostPort = ApiBaseUrlNotifier.etiquetaServidor(currentUrl);
+    final ctrl = TextEditingController(text: currentHostPort);
+    const httpPermitido = ApiConstants.permiteHttpEnClaro;
+    String? errorTexto;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            httpPermitido
+                ? 'Conexión con Servidor Local'
+                : 'Conexión con Servidor',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                httpPermitido
+                    ? 'Ingresa la IP de tu laptop en la red Wi-Fi (puerto 8000):'
+                    : 'Ingresa la dirección segura (HTTPS) del servidor. '
+                        'Déjalo vacío para usar el servidor por defecto:',
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  hintText: httpPermitido
+                      ? 'Ej: 192.168.1.7:8000'
+                      : 'Ej: api.porcitech.me',
+                  prefixIcon: const Icon(Icons.dns_rounded),
+                  errorText: errorTexto,
+                  errorMaxLines: 3,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  await ref
+                      .read(apiBaseUrlProvider.notifier)
+                      .setServerUrl(ctrl.text);
+                } on FormatException catch (e) {
+                  setDialogState(() => errorTexto = e.message);
+                  return;
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.senaGreen,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text(httpPermitido ? 'Guardar IP' : 'Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
     final isOffline = ref.watch(offlineModeProvider);
+    final currentBaseUrl = ref.watch(apiBaseUrlProvider);
+    final serverLabel = ApiBaseUrlNotifier.etiquetaServidor(currentBaseUrl);
 
     const inputFill = Color(0xFFF6F7FB);
     const offlineBg = Color(0xFFEEF9F8);
@@ -414,7 +488,30 @@ class _InicioDeSesionPorcitechState
                   ),
                   const SizedBox(height: 20),
 
-                  // --- 6. Pie de Página ---
+                  // --- 6. Selector Rápido de IP del Servidor ---
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: () => _showServerConfigDialog(currentBaseUrl),
+                      icon: const Icon(
+                        Icons.wifi_tethering_rounded,
+                        size: 16,
+                        color: AppColors.senaBlue,
+                      ),
+                      label: Text(
+                        ApiConstants.permiteHttpEnClaro
+                            ? 'Servidor: $serverLabel (Cambiar IP)'
+                            : 'Servidor: $serverLabel (Cambiar)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.senaBlue,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // --- 7. Pie de Página ---
                   const Center(
                     child: Text(
                       'PORCITECH MOBILE • SERVICIO NACIONAL DE APRENDIZAJE (SENA)',

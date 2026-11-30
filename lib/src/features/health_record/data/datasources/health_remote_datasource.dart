@@ -1,12 +1,12 @@
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
-import '../../../animals/data/models/porcino_model.dart';
 import '../../domain/entities/health_event_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class HealthRemoteDataSource {
   Future<HealthEventEntity> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -24,10 +24,11 @@ abstract class HealthRemoteDataSource {
 
   Future<List<HealthEventEntity>> getTratamientos({String? animalUuid});
   Future<List<WithdrawalAlertItem>> getAlertasRetiro();
-  Future<List<BiosecurityProtocolItem>> getProtocolosBioseguridad();
+  Future<List<BiosecurityProtocolItem>> getProtocolosBioseguridad({String? corralId});
   Future<bool> toggleProtocoloBioseguridad({
     required String protocoloId,
     required bool cumplido,
+    String? corralId,
     String? observaciones,
   });
 }
@@ -46,7 +47,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
 
   @override
   Future<HealthEventEntity> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -63,8 +64,8 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
   }) async {
     try {
       final fechaFin = fecha.add(Duration(days: diasRetiro));
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+      final resolvedAnimalUuid = animalUuid;
+      final resolvedCorralUuid = corralUuid;
       final tipoEvento = normalizeTipoEvento(tipo);
 
       final responseEvento = await _client.post(
@@ -82,7 +83,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
           'diagnostico': diagnostico != null && diagnostico.trim().isNotEmpty
               ? diagnostico.trim()
               : 'Aplicación de $medicamento (Lote $loteBiologico)',
-          'fecha_tratamiento': fecha.toIso8601String(),
+          'fecha_tratamiento': instanteUtc(fecha),
           'tiempo_retiro_dias': diasRetiro,
           if (observaciones != null && observaciones.trim().isNotEmpty)
             'observaciones': observaciones.trim(),
@@ -90,22 +91,12 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
       );
 
       final data = responseEvento.data;
-      int id = 1;
-      String? uuidStr;
-      if (data is Map<String, dynamic> && data['id'] != null) {
-        final rawId = data['id'];
-        if (rawId is int) {
-          id = rawId;
-        } else {
-          uuidStr = rawId.toString();
-          final idStr = uuidStr.replaceAll('-', '');
-          id = int.tryParse(idStr.length >= 8 ? idStr.substring(0, 8) : idStr, radix: 16) ??
-              uuidStr.hashCode.abs();
-        }
-      }
+      final String? uuidStr = (data is Map<String, dynamic> && data['id'] != null)
+          ? data['id'].toString()
+          : null;
 
       return HealthEventEntity(
-        id: id,
+        id: uuidStr,
         uuid: uuidStr,
         porcinoId: porcinoId,
         animalUuid: resolvedAnimalUuid,
@@ -148,7 +139,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
           final diasRetiro = (m['tiempo_retiro_dias'] as num?)?.toInt() ?? 0;
           return HealthEventEntity(
             uuid: m['id']?.toString(),
-            porcinoId: 0,
+            porcinoId: m['animal_id']?.toString() ?? '',
             animalUuid: m['animal_id']?.toString(),
             animalArete: m['animal_arete']?.toString(),
             corralCodigo: m['corral_codigo']?.toString(),
@@ -204,19 +195,26 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
   }
 
   @override
-  Future<List<BiosecurityProtocolItem>> getProtocolosBioseguridad() async {
+  Future<List<BiosecurityProtocolItem>> getProtocolosBioseguridad({String? corralId}) async {
     try {
       final protoRes = await _client.get(
         ApiConstants.bioseguridadProtocolos,
         queryParameters: const {'activo': 'true'},
       );
+      final targetCorral = (corralId ?? '').trim();
       final Map<String, Map<String, dynamic>> execMap = {};
       try {
-        final execRes = await _client.get(ApiConstants.bioseguridadEjecuciones);
+        final execRes = await _client.get(
+          ApiConstants.bioseguridadEjecuciones,
+          queryParameters: targetCorral.isNotEmpty ? {'corral_id': targetCorral} : null,
+        );
         if (execRes.data is List) {
           for (final e in (execRes.data as List)) {
             if (e is Map<String, dynamic> && e['protocolo_id'] != null) {
-              execMap[e['protocolo_id'].toString()] = e;
+              final execCorral = (e['corral_id']?.toString() ?? '').trim();
+              if (execCorral == targetCorral) {
+                execMap[e['protocolo_id'].toString()] = e;
+              }
             }
           }
         }
@@ -250,6 +248,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
   Future<bool> toggleProtocoloBioseguridad({
     required String protocoloId,
     required bool cumplido,
+    String? corralId,
     String? observaciones,
   }) async {
     try {
@@ -257,14 +256,18 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
         ApiConstants.bioseguridadEjecuciones,
         data: {
           'protocolo_id': protocoloId,
+          if (corralId != null && corralId.trim().isNotEmpty)
+            'corral_id': corralId.trim(),
           'cumplido': cumplido,
           if (observaciones != null && observaciones.trim().isNotEmpty)
             'observaciones': observaciones.trim(),
         },
       );
       return true;
-    } catch (_) {
-      return false;
+    } on AppException {
+      rethrow;
+    } catch (e) {
+      throw ServerException(e.toString());
     }
   }
 }

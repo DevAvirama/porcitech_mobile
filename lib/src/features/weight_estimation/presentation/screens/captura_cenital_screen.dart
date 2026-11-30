@@ -1,76 +1,336 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
+import 'package:porcitech_mobile/src/core/utils/camera_permission_helper.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
+import 'package:uuid/uuid.dart';
 
-/// Pantalla: Captura Fotográfica Cenital Top-Down (`captura_cenital_screen`).
-/// Guías visuales en pantalla para operarios, compresión y envío al endpoint `/pesajes/ia`.
+/// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
+/// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
+/// toma desde arriba, con el cerdo completo y el lomo de frente a la cámara.
+///
+/// D3 / V11: en modo recolección ([ConfigPesaje.modoRecoleccion]) la foto va a
+/// `/vision` con `persistir=false` y el resultado es solo una referencia: la
+/// pantalla no devuelve ningún peso al registro, que se hace con la báscula.
 class CapturaCenitalScreen extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
-  final void Function(double pesoEstimado) onPesoAplicado;
 
   const CapturaCenitalScreen({
     super.key,
     required this.porcino,
-    required this.onPesoAplicado,
   });
 
   @override
-  ConsumerState<CapturaCenitalScreen> createState() => _CapturaCenitalScreenState();
+  ConsumerState<CapturaCenitalScreen> createState() =>
+      _CapturaCenitalScreenState();
 }
 
-class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen> {
-  final ImagePicker _picker = ImagePicker();
-  File? _capturedImage;
+class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
+    with WidgetsBindingObserver {
+  final ImagePicker _galleryPicker = ImagePicker();
+
+  CameraController? _cameraController;
+  List<CameraDescription> _cameras = const [];
+  int _selectedCameraIndex = 0;
+  FlashMode _flashMode = FlashMode.off;
+
+  bool _isInitializingCamera = true;
+  String? _cameraError;
+  bool _isCapturing = false;
   bool _isProcessing = false;
-  IaWeightEstimationResult? _iaResult;
 
-  Future<void> _captureOrPickPhoto(ImageSource source) async {
-    try {
-      final XFile? photo = await _picker.pickImage(
-        source: source,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 85,
-      );
+  File? _capturedImage;
+  IaWeightEstimationResult? _estimationResult;
 
-      if (photo != null && mounted) {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeEmbeddedCamera();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _disposeCameraController();
+    } else if (state == AppLifecycleState.resumed && _capturedImage == null) {
+      _initializeEmbeddedCamera();
+    }
+  }
+
+  Future<void> _disposeCameraController() async {
+    final controller = _cameraController;
+    _cameraController = null;
+    if (controller != null) {
+      await controller.dispose();
+    }
+  }
+
+  Future<void> _initializeEmbeddedCamera({int? cameraIndex}) async {
+    if (!mounted) return;
+    setState(() {
+      _isInitializingCamera = true;
+      _cameraError = null;
+    });
+
+    final granted = await ensureCameraPermission(context);
+    if (!granted) {
+      if (mounted) {
         setState(() {
-          _capturedImage = File(photo.path);
-          _isProcessing = true;
-          _iaResult = null;
+          _isInitializingCamera = false;
+          _cameraError =
+              'Se requiere permiso de cámara para tomar la fotografía en galpón.';
         });
+      }
+      return;
+    }
 
-        final result = await ref.read(weightNotifierProvider.notifier).estimarConIa(
-              porcinoId: widget.porcino.id,
-              animalUuid: widget.porcino.uuid,
-              corralUuid: widget.porcino.corralUuid,
-              imageFile: _capturedImage!,
-            );
-
+    try {
+      final available = _cameras.isNotEmpty
+          ? _cameras
+          : await availableCameras();
+      if (available.isEmpty) {
         if (mounted) {
           setState(() {
-            _isProcessing = false;
-            _iaResult = result;
+            _isInitializingCamera = false;
+            _cameraError = 'No se detectó ninguna cámara disponible en este equipo.';
           });
         }
+        return;
+      }
+
+      _cameras = available;
+      if (cameraIndex != null &&
+          cameraIndex >= 0 &&
+          cameraIndex < _cameras.length) {
+        _selectedCameraIndex = cameraIndex;
+      } else {
+        final backIdx = _cameras.indexWhere(
+          (c) => c.lensDirection == CameraLensDirection.back,
+        );
+        _selectedCameraIndex = backIdx >= 0 ? backIdx : 0;
+      }
+
+      await _disposeCameraController();
+
+      final controller = CameraController(
+        _cameras[_selectedCameraIndex],
+        ResolutionPreset.high,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.jpeg,
+      );
+
+      await controller.initialize();
+      await controller.setFlashMode(_flashMode);
+
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+
+      setState(() {
+        _cameraController = controller;
+        _isInitializingCamera = false;
+        _cameraError = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isInitializingCamera = false;
+          _cameraError = 'No fue posible iniciar la cámara integrada: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _captureLivePhoto() async {
+    final controller = _cameraController;
+    if (_isCapturing ||
+        _isProcessing ||
+        controller == null ||
+        !controller.value.isInitialized) {
+      if (controller == null && !_isInitializingCamera) {
+        await _initializeEmbeddedCamera();
+      }
+      return;
+    }
+
+    setState(() => _isCapturing = true);
+    try {
+      final XFile photo = await controller.takePicture();
+      if (!mounted) return;
+      await _analyzeImageFile(File(photo.path));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al capturar fotografía: $e'),
+            backgroundColor: AppColors.alertRedDark,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCapturing = false);
+      }
+    }
+  }
+
+  Future<void> _pickFromGallery() async {
+    if (_isCapturing || _isProcessing) return;
+    try {
+      final XFile? photo = await _galleryPicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 88,
+      );
+      if (photo != null && mounted) {
+        await _analyzeImageFile(File(photo.path));
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isProcessing = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al procesar fotografía: $e'),
+            content: Text('Error al seleccionar imagen: $e'),
             backgroundColor: AppColors.alertRedDark,
           ),
         );
       }
     }
+  }
+
+  /// D1: la hora y el `id_local` se fijan al capturar; "Reintentar" tras un
+  /// tiempo de espera agotado reenvía la misma foto con los mismos valores.
+  Future<void> _analyzeImageFile(
+    File imageFile, {
+    DateTime? capturadaEnPrevia,
+    String? idLocalPrevio,
+  }) async {
+    final capturadaEn = capturadaEnPrevia ?? DateTime.now();
+    final idLocal = idLocalPrevio ?? const Uuid().v4();
+    setState(() {
+      _capturedImage = imageFile;
+      _isProcessing = true;
+      _estimationResult = null;
+    });
+
+    final result = await ref.read(weightNotifierProvider.notifier).estimarConIa(
+          porcinoId: widget.porcino.id,
+          animalUuid: widget.porcino.uuid,
+          corralUuid: widget.porcino.corralUuid,
+          imageFile: imageFile,
+          persistir: ConfigPesaje.pesajeIaPersistir,
+          tiempoCaptura: capturadaEn,
+          idLocal: idLocal,
+        );
+
+    if (!mounted) return;
+
+    if (result == null) {
+      final state = ref.read(weightNotifierProvider);
+      final errMsg = state.errorMessage ??
+          'No se pudo detectar el ejemplar en la fotografía. Intente nuevamente.';
+      final sinRespuesta = state.idLocalPendiente == idLocal;
+      setState(() => _isProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(errMsg),
+          backgroundColor:
+              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
+          duration: Duration(seconds: sinRespuesta ? 12 : 5),
+          action: sinRespuesta
+              ? SnackBarAction(
+                  label: 'Reintentar',
+                  textColor: Colors.white,
+                  onPressed: () => _analyzeImageFile(
+                    imageFile,
+                    capturadaEnPrevia: capturadaEn,
+                    idLocalPrevio: idLocal,
+                  ),
+                )
+              : null,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isProcessing = false;
+      _estimationResult = result;
+    });
+  }
+
+  Future<void> _toggleFlash() async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+    final nextMode = switch (_flashMode) {
+      FlashMode.off => FlashMode.auto,
+      FlashMode.auto => FlashMode.torch,
+      _ => FlashMode.off,
+    };
+    try {
+      await controller.setFlashMode(nextMode);
+      if (mounted) setState(() => _flashMode = nextMode);
+    } catch (_) {
+      // Algunas cámaras frontales no soportan flash
+    }
+  }
+
+  Future<void> _switchCamera() async {
+    if (_cameras.length < 2 || _isInitializingCamera) return;
+    final nextIndex = (_selectedCameraIndex + 1) % _cameras.length;
+    await _initializeEmbeddedCamera(cameraIndex: nextIndex);
+  }
+
+  Future<void> _onTapFocus(
+    TapDownDetails details,
+    BoxConstraints constraints,
+  ) async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+    final offset = Offset(
+      (details.localPosition.dx / constraints.maxWidth).clamp(0.0, 1.0),
+      (details.localPosition.dy / constraints.maxHeight).clamp(0.0, 1.0),
+    );
+    try {
+      await controller.setFocusPoint(offset);
+      await controller.setExposurePoint(offset);
+    } catch (_) {}
+  }
+
+  void _retakePhoto() {
+    setState(() {
+      _capturedImage = null;
+      _estimationResult = null;
+      _isProcessing = false;
+    });
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) {
+      _initializeEmbeddedCamera();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cameraController?.dispose();
+    super.dispose();
   }
 
   @override
@@ -80,61 +340,97 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(
-          'Captura Cenital IA • ${widget.porcino.codigo}',
-          style: const TextStyle(fontWeight: FontWeight.w700),
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
         ),
+        title: Text(
+          ConfigPesaje.modoRecoleccion
+              ? 'Foto de referencia • ${widget.porcino.codigo}'
+              : 'Pesaje por Cámara • ${widget.porcino.codigo}',
+        ),
+        actions: [
+          if (_capturedImage == null &&
+              _cameraController != null &&
+              _cameraController!.value.isInitialized) ...[
+            IconButton(
+              icon: Icon(
+                switch (_flashMode) {
+                  FlashMode.torch => Icons.flash_on_rounded,
+                  FlashMode.auto => Icons.flash_auto_rounded,
+                  _ => Icons.flash_off_rounded,
+                },
+                color: _flashMode == FlashMode.torch
+                    ? AppColors.senaYellow
+                    : Colors.white,
+              ),
+              tooltip: 'Flash',
+              onPressed: _toggleFlash,
+            ),
+            if (_cameras.length > 1)
+              IconButton(
+                icon: const Icon(Icons.cameraswitch_rounded, color: Colors.white),
+                tooltip: 'Cambiar cámara',
+                onPressed: _switchCamera,
+              ),
+          ],
+        ],
       ),
+      bottomNavigationBar: _buildCaptureControls(),
       body: Stack(
         children: [
-          if (_capturedImage != null) ...[
+          // 1. Vista principal: foto capturada/anotada o cámara en vivo integrada
+          Positioned.fill(
+            child: _buildCameraOrPhotoLayer(),
+          ),
+
+          // 2. Guías de encuadre cenital
+          if (_capturedImage == null &&
+              _cameraController != null &&
+              _cameraController!.value.isInitialized)
             Positioned.fill(
-              child: Image.file(_capturedImage!, fit: BoxFit.cover),
-            ),
-          ] else ...[
-            Positioned.fill(
-              child: Container(
-                color: const Color(0xFF0F172A),
-                child: Center(
-                  child: Icon(
-                    Icons.center_focus_strong_rounded,
-                    size: 90,
-                    color: Colors.white.withValues(alpha: 0.15),
-                  ),
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _CenitalFramePainter(),
                 ),
               ),
             ),
-          ],
 
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _CenitalGuidePainter(),
-              ),
-            ),
-          ),
-
+          // 3. Instrucción de captura cenital, sin jerga técnica
           Positioned(
-            top: 20,
-            left: 20,
-            right: 20,
+            top: 12,
+            left: 14,
+            right: 14,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.8),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.senaGreen),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 9,
               ),
-              child: const Row(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.senaGreen.withValues(alpha: 0.8),
+                ),
+              ),
+              child: Row(
                 children: [
-                  Icon(Icons.info_outline, color: AppColors.senaGreen, size: 22),
-                  SizedBox(width: 10),
+                  const Icon(
+                    Icons.photo_camera_rounded,
+                    color: AppColors.senaGreen,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      'Ubíquese sobre el corral. Mantenga la cámara paralela al dorso del animal (~1.2 m de altura).',
-                      style: TextStyle(
+                      ConfigPesaje.modoRecoleccion
+                          ? 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. La estimación es solo de referencia: el peso que se guarda es el de la báscula.'
+                          : 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
+                      style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -144,106 +440,13 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen> {
             ),
           ),
 
-          if (_iaResult != null) ...[
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: 120,
-              child: Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 6)),
-                  ],
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppColors.mintSoft,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(
-                            Icons.center_focus_strong_rounded,
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'PESO ESTIMADO POR VISIÓN IA',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.slateMuted,
-                                ),
-                              ),
-                              Text(
-                                '${_iaResult!.pesoEstimado.toStringAsFixed(1)} ${_iaResult!.unidad}',
-                                style: const TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.slateDark,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: AppColors.mintSoft,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            'Confianza: ${((_iaResult!.confianzaIa ?? 0.92) * 100).toInt()}%',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primaryDark,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_iaResult!.largoCm != null || _iaResult!.anchoCm != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Biometría dorsal: Largo ${_iaResult!.largoCm?.toStringAsFixed(1) ?? "-"} cm • Ancho ${_iaResult!.anchoCm?.toStringAsFixed(1) ?? "-"} cm • Área ${_iaResult!.areaCm2?.toStringAsFixed(0) ?? "-"} cm²',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.slateMuted,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    TactileButton(
-                      text: 'Aplicar Peso Estimado al Registro',
-                      icon: Icons.check_rounded,
-                      onPressed: () {
-                        widget.onPesoAplicado(_iaResult!.pesoEstimado);
-                        Navigator.pop(context);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          // 4. Tarjeta de resultado
+          if (_estimationResult != null) _buildResultCard(_estimationResult!),
 
-          if (_isProcessing) ...[
+          // 5. Indicador de procesamiento
+          if (_isProcessing)
             Container(
-              color: Colors.black.withValues(alpha: 0.6),
+              color: Colors.black.withValues(alpha: 0.62),
               child: const Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -251,101 +454,430 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen> {
                     CircularProgressIndicator(color: AppColors.senaGreen),
                     SizedBox(height: 16),
                     Text(
-                      'Analizando contorno dorsal con Visión IA...',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                      'Calculando peso estimado del ejemplar...',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-          ],
+        ],
+      ),
+    );
+  }
 
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-              color: Colors.black.withValues(alpha: 0.85),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  IconButton(
-                    icon: const Icon(
-                      Icons.photo_library_outlined,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                    tooltip: 'Subir desde Galería',
-                    onPressed: () => _captureOrPickPhoto(ImageSource.gallery),
-                  ),
-                  GestureDetector(
-                    onTap: () => _captureOrPickPhoto(ImageSource.camera),
-                    child: Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 4),
-                        color: AppColors.senaGreen,
-                      ),
-                      child: const Icon(Icons.camera_alt, color: Colors.white, size: 36),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                    tooltip: 'Limpiar Captura',
-                    onPressed: () {
-                      setState(() {
-                        _capturedImage = null;
-                        _iaResult = null;
-                      });
-                    },
-                  ),
-                ],
+  Widget _buildCameraOrPhotoLayer() {
+    if (_capturedImage != null) {
+      final annotatedB64 = _estimationResult?.imagenAnotadaBase64;
+      if (annotatedB64 != null && annotatedB64.contains(',')) {
+        try {
+          final bytes = base64Decode(annotatedB64.split(',').last);
+          return Image.memory(bytes, fit: BoxFit.contain);
+        } catch (_) {}
+      }
+      return Image.file(_capturedImage!, fit: BoxFit.contain);
+    }
+
+    if (_isInitializingCamera) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: AppColors.senaGreen),
+            SizedBox(height: 14),
+            Text(
+              'Iniciando cámara en vivo...',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) {
+      return Container(
+        color: const Color(0xFF0F172A),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.videocam_off_rounded,
+                size: 56,
+                color: Colors.white54,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _cameraError ?? 'La cámara no está activa.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () => _initializeEmbeddedCamera(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.senaGreen,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Activar cámara'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (details) => _onTapFocus(details, constraints),
+          child: ClipRect(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: constraints.maxWidth,
+                height: constraints.maxWidth * controller.value.aspectRatio,
+                child: CameraPreview(controller),
               ),
             ),
           ),
-        ],
+        );
+      },
+    );
+  }
+
+  Widget _buildResultCard(IaWeightEstimationResult result) {
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 16,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black45,
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: result.metodo == 'cola_offline'
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningLight,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.cloud_off_rounded,
+                          color: AppColors.warningOrange,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'FOTOGRAFÍA GUARDADA EN DISPOSITIVO',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.warningOrange,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Encolada para calcular al reconectar',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.slateDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TactileButton(
+                    text: 'Aceptar y Continuar en Galpón',
+                    icon: Icons.check_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.mintSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.monitor_weight_rounded,
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ConfigPesaje.modoRecoleccion
+                                  ? 'REFERENCIA IA • NO SE GUARDA'
+                                  : result.persistido
+                                      ? 'PESO IA REGISTRADO • VISTA CENITAL'
+                                      : 'PESO ESTIMADO • VISTA CENITAL',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.slateMuted,
+                              ),
+                            ),
+                            Text(
+                              '${result.pesoEstimado.toStringAsFixed(1)} ${result.unidad}',
+                              style: const TextStyle(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.slateDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.mintSoft,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'Confianza: ${textoConfianza(result.confianzaIa)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Calibración: ${etiquetaMetodoCalibracion(result.metodoCalibracion)}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.slateMuted,
+                    ),
+                  ),
+                  if (result.advertencia != null) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: AppColors.warningOrange,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            result.advertencia!,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.slateDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (result.largoCm != null || result.anchoCm != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Dimensiones: Largo ${result.largoCm?.toStringAsFixed(1) ?? "-"} cm • Ancho ${result.anchoCm?.toStringAsFixed(1) ?? "-"} cm',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.slateMuted,
+                      ),
+                    ),
+                  ],
+                  if (ConfigPesaje.modoRecoleccion) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Este valor no se copia al registro: digite el peso que marca la báscula.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.slateDark,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  // D3: ningún peso calculado por IA llega a `/pesajes/manual`.
+                  TactileButton(
+                    text: 'Volver al Pesaje de Báscula',
+                    icon: Icons.scale_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// Barra de captura ubicada debajo del visor y protegida por SafeArea.
+  Widget _buildCaptureControls() {
+    final canCapture = !_isCapturing && !_isProcessing;
+    return Container(
+      color: Colors.black,
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(24, 10, 24, 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            IconButton(
+              icon: const Icon(
+                Icons.photo_library_outlined,
+                color: Colors.white,
+                size: 28,
+              ),
+              tooltip: 'Subir desde Galería',
+              onPressed: canCapture ? _pickFromGallery : null,
+            ),
+            GestureDetector(
+              onTap: !canCapture
+                  ? null
+                  : (_capturedImage != null ? _retakePhoto : _captureLivePhoto),
+              child: Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 4),
+                  color: _capturedImage != null
+                      ? AppColors.senaBlue
+                      : AppColors.senaGreen,
+                ),
+                child: _isCapturing
+                    ? const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 3,
+                        ),
+                      )
+                    : Icon(
+                        _capturedImage != null
+                            ? Icons.replay_rounded
+                            : Icons.camera_alt_rounded,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(
+                Icons.refresh_rounded,
+                color: Colors.white,
+                size: 28,
+              ),
+              tooltip: 'Reiniciar Cámara',
+              onPressed: canCapture ? _retakePhoto : null,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _CenitalGuidePainter extends CustomPainter {
+/// Marco de esquinas para encuadrar al cerdo completo en vista cenital.
+class _CenitalFramePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = AppColors.senaGreen.withValues(alpha: 0.85)
-      ..strokeWidth = 2.5
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    final center = Offset(size.width / 2, size.height / 2 - 40);
-    final rect = Rect.fromCenter(
-      center: center,
-      width: size.width * 0.65,
-      height: size.height * 0.52,
+    final left = size.width * 0.10;
+    final right = size.width * 0.90;
+    final top = size.height * 0.24;
+    final bottom = size.height * 0.84;
+    const corner = 26.0;
+
+    // Esquina superior izquierda
+    canvas.drawPath(
+      Path()
+        ..moveTo(left, top + corner)
+        ..lineTo(left, top)
+        ..lineTo(left + corner, top),
+      paint,
     );
-
-    canvas.drawOval(rect, paint);
-
-    final markerPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.7)
-      ..strokeWidth = 2;
-
-    canvas.drawLine(
-      Offset(center.dx - 20, center.dy),
-      Offset(center.dx + 20, center.dy),
-      markerPaint,
+    // Esquina superior derecha
+    canvas.drawPath(
+      Path()
+        ..moveTo(right - corner, top)
+        ..lineTo(right, top)
+        ..lineTo(right, top + corner),
+      paint,
     );
-    canvas.drawLine(
-      Offset(center.dx, center.dy - 20),
-      Offset(center.dx, center.dy + 20),
-      markerPaint,
+    // Esquina inferior izquierda
+    canvas.drawPath(
+      Path()
+        ..moveTo(left, bottom - corner)
+        ..lineTo(left, bottom)
+        ..lineTo(left + corner, bottom),
+      paint,
+    );
+    // Esquina inferior derecha
+    canvas.drawPath(
+      Path()
+        ..moveTo(right - corner, bottom)
+        ..lineTo(right, bottom)
+        ..lineTo(right, bottom - corner),
+      paint,
     );
   }
 

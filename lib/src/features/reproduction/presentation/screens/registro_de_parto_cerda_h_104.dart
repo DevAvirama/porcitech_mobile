@@ -317,6 +317,8 @@ class _RegistroDePartoCerdaH104State
   Widget _buildPartosTab(ReproductionState state) {
     final bool cumpleMetaPorkcolombia =
         _nacidosVivos >= ZootechnicalConstants.metaNacidosVivos;
+    final double viabilidadPct =
+        _totalNacidos > 0 ? (_nacidosVivos / _totalNacidos) * 100.0 : 0.0;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16.0),
@@ -339,10 +341,14 @@ class _RegistroDePartoCerdaH104State
               children: [
                 _buildSummaryItem('Total Nacidos', '$_totalNacidos'),
                 _buildSummaryItem(
-                  'Promedio/Lechón',
+                  'Viabilidad',
+                  '${viabilidadPct.toStringAsFixed(0)}%',
+                ),
+                _buildSummaryItem(
+                  'Prom./Lechón',
                   '${_pesoPromedioLechon.toStringAsFixed(2)} kg',
                 ),
-                _buildSummaryItem('Meta Estándar', '≥12 vivos'),
+                _buildSummaryItem('Meta', '≥12 vivos'),
               ],
             ),
           ),
@@ -483,6 +489,7 @@ class _RegistroDePartoCerdaH104State
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _tipoServicio,
                 decoration: const InputDecoration(
                   labelText: 'Método Reproductivo',
@@ -684,6 +691,7 @@ class _RegistroDePartoCerdaH104State
                   const SizedBox(width: 12),
                   Expanded(
                     child: DropdownButtonFormField<String?>(
+                      isExpanded: true,
                       initialValue: _corralPreceboDestinoUuid,
                       decoration: const InputDecoration(
                         labelText: 'Corral Destino',
@@ -694,7 +702,9 @@ class _RegistroDePartoCerdaH104State
                           value: null,
                           child: Text('Sin traslado'),
                         ),
-                        ...corralesPrecebo.map(
+                        ...corralesPrecebo
+                            .where((l) => l.uuid != null && l.uuid!.isNotEmpty)
+                            .map(
                           (l) => DropdownMenuItem<String?>(
                             value: l.uuid,
                             child: Text('${l.codigo} (${l.fase})'),

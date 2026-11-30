@@ -3,26 +3,34 @@ import 'package:dio/dio.dart';
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
-import '../../../animals/data/models/porcino_model.dart';
+import '../../domain/entities/limites_pesaje.dart';
 import '../../domain/entities/weight_record_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class WeightRemoteDataSource {
+  /// `GET /pesajes/limites` (D7). Lanza [AppException] si falla.
+  Future<LimitesPesaje> getLimitesPesaje();
+
   Future<WeightRecordEntity> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   });
 
   Future<IaWeightEstimationResult> estimarPesoPorIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
+    DateTime? tiempoCaptura,
+    double tamanoMarcadorCm = 10.0,
+    String? idLocal,
   });
 }
 
@@ -32,26 +40,42 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
   WeightRemoteDataSourceImpl(this._client);
 
   @override
+  Future<LimitesPesaje> getLimitesPesaje() async {
+    try {
+      final response = await _client.get(ApiConstants.limitesPesaje);
+      final limites = LimitesPesaje.fromJson(response.data);
+      if (limites == null) {
+        throw const ServerException('Respuesta inválida de /pesajes/limites.');
+      }
+      return limites;
+    } on AppException {
+      rethrow;
+    } catch (e) {
+      throw ServerException(e.toString());
+    }
+  }
+
+  @override
   Future<WeightRecordEntity> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   }) async {
     try {
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
       final payload = <String, dynamic>{
-        'id_cerdo': ?resolvedAnimalUuid,
-        'corral_id': ?resolvedCorralUuid,
+        'id_cerdo': ?animalUuid,
+        'corral_id': ?corralUuid,
         'peso_kg': peso,
-        'metodo': tipo.toLowerCase().contains('ia') ? 'ia_vision' : 'manual',
-        'tiempo': fecha.toIso8601String(),
+        'metodo': tipo.toLowerCase().contains('ia') ? 'vision_ai' : 'manual',
+        'tiempo': instanteUtc(fecha),
         if (observaciones != null && observaciones.trim().isNotEmpty)
           'observaciones': observaciones.trim(),
+        'id_local': ?idLocal,
       };
 
       final response = await _client.post(
@@ -61,17 +85,9 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
 
       final data = response.data;
       if (data is Map<String, dynamic>) {
-        int? parsedId;
         final rawId = data['id_registro'] ?? data['id'];
-        if (rawId is int) {
-          parsedId = rawId;
-        } else if (rawId != null) {
-          final idStr = rawId.toString().replaceAll('-', '');
-          parsedId = int.tryParse(idStr.length >= 8 ? idStr.substring(0, 8) : idStr, radix: 16) ??
-              rawId.toString().hashCode.abs();
-        }
         return WeightRecordEntity(
-          id: parsedId,
+          id: rawId?.toString(),
           porcinoId: porcinoId,
           peso: (data['peso_kg'] as num?)?.toDouble() ??
               (data['peso'] as num?)?.toDouble() ??
@@ -91,20 +107,27 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
 
   @override
   Future<IaWeightEstimationResult> estimarPesoPorIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
+    DateTime? tiempoCaptura,
+    double tamanoMarcadorCm = 10.0,
+    String? idLocal,
   }) async {
     try {
       final fileName = imagenCenital.path.split('/').last;
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
       final formData = FormData.fromMap({
-        'id_cerdo': ?resolvedAnimalUuid,
-        'corral_id': ?resolvedCorralUuid,
+        'id_cerdo': ?animalUuid,
+        'corral_id': ?corralUuid,
         'persistir': persistir.toString(),
+        'angulo_vista': ApiConstants.anguloVistaCenital,
+        'modo_movil': 'true',
+        'marcador_requerido': 'true',
+        'tamano_marcador_cm': tamanoMarcadorCm.toString(),
+        if (tiempoCaptura != null) 'tiempo_captura': instanteUtc(tiempoCaptura),
+        'id_local': ?idLocal,
         'file': await MultipartFile.fromFile(
           imagenCenital.path,
           filename: fileName,
@@ -114,6 +137,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
       final response = await _client.postMultipart(
         ApiConstants.iaEstimarPeso,
         formData: formData,
+        timeout: ApiConstants.visionTimeout,
       );
 
       final data = response.data;
@@ -135,19 +159,29 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
                   data['fecha']?.toString() ??
                   '') ??
               DateTime.now(),
-          confianzaIa: (data['confianza'] as num?)?.toDouble() ?? 0.94,
+          // V9: sin confianza del servidor no se inventa una (la UI muestra "—").
+          confianzaIa: (data['confianza'] as num?)?.toDouble(),
           areaCm2: (data['area_cm2'] as num?)?.toDouble(),
           largoCm: (data['largo_cm'] as num?)?.toDouble(),
           anchoCm: (data['ancho_cm'] as num?)?.toDouble(),
           imagenAnotadaBase64: data['imagen_anotada_base64'] as String?,
+          anguloVista: data['angulo_vista'] as String?,
           persistido: data['persistido'] as bool? ?? false,
+          metodoCalibracion: data['metodo_calibracion']?.toString(),
+          advertencia: _textoONulo(data['advertencia']),
+          reintento: data['reintento'] as bool? ?? false,
         );
       }
-      throw const ServerException('Respuesta inválida del microservicio YOLO/OpenCV.');
+      throw const ServerException('Respuesta inválida del servicio de estimación de peso.');
     } on AppException {
       rethrow;
     } catch (e) {
       throw ServerException(e.toString());
     }
+  }
+
+  static String? _textoONulo(dynamic valor) {
+    final texto = valor?.toString().trim();
+    return texto == null || texto.isEmpty ? null : texto;
   }
 }
