@@ -53,6 +53,7 @@ class WeightRepositoryImpl implements WeightRepository {
     required String tipo,
     String? observaciones,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     // D1: un solo `id_local` por pesaje confirmado, igual en línea y en cola.
     final idLocalEvento = idLocal ?? const Uuid().v4();
@@ -65,10 +66,12 @@ class WeightRepositoryImpl implements WeightRepository {
 
     // D8: null solo si el animal se creó sin conexión y aún no se sincroniza;
     // entonces el pesaje se encola con la referencia local.
-    final resolvedAnimalUuid =
-        animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
-    final resolvedCorralUuid =
-        corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
+    final resolvedAnimalUuid = referenciasResueltas
+        ? animalUuid
+        : animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid = referenciasResueltas
+        ? corralUuid
+        : corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
     final offlinePayload = <String, dynamic>{
       'id_cerdo': ?resolvedAnimalUuid,
       if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,

@@ -79,6 +79,7 @@ class WeightNotifier extends Notifier<WeightState> {
     required String tipo,
     String? observaciones,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null, isSuccess: false);
     final result = await _repository.registrarPesaje(
@@ -90,6 +91,7 @@ class WeightNotifier extends Notifier<WeightState> {
       tipo: tipo,
       observaciones: observaciones,
       idLocal: idLocal,
+      referenciasResueltas: referenciasResueltas,
     );
 
     return result.fold(
