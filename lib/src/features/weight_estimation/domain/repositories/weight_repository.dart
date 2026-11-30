@@ -21,5 +21,6 @@ abstract class WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
   });
 }

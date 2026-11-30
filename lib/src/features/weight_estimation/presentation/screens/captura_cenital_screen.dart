@@ -219,6 +219,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
   }
 
   Future<void> _analyzeImageFile(File imageFile) async {
+    final capturadaEn = DateTime.now();
     setState(() {
       _capturedImage = imageFile;
       _isProcessing = true;
@@ -232,6 +233,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           imageFile: imageFile,
           persistir: false,
           anguloVista: _selectedAngle,
+          tiempoCaptura: capturadaEn,
         );
 
     if (!mounted) return;

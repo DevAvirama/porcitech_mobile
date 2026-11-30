@@ -4,6 +4,7 @@ import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../domain/entities/weight_record_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class WeightRemoteDataSource {
   Future<WeightRecordEntity> registrarPesaje({
@@ -23,6 +24,7 @@ abstract class WeightRemoteDataSource {
     required File imagenCenital,
     bool persistir = true,
     String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
   });
 }
 
@@ -47,7 +49,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'corral_id': ?corralUuid,
         'peso_kg': peso,
         'metodo': tipo.toLowerCase().contains('ia') ? 'vision_ai' : 'manual',
-        'tiempo': fecha.toIso8601String(),
+        'tiempo': instanteUtc(fecha),
         if (observaciones != null && observaciones.trim().isNotEmpty)
           'observaciones': observaciones.trim(),
       };
@@ -87,6 +89,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     required File imagenCenital,
     bool persistir = true,
     String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
   }) async {
     try {
       final fileName = imagenCenital.path.split('/').last;
@@ -96,6 +99,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'persistir': persistir.toString(),
         'angulo_vista': anguloVista,
         'modo_movil': 'true',
+        if (tiempoCaptura != null) 'tiempo_captura': instanteUtc(tiempoCaptura),
         'file': await MultipartFile.fromFile(
           imagenCenital.path,
           filename: fileName,

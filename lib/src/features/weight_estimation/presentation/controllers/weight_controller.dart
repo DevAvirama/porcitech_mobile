@@ -94,6 +94,7 @@ class WeightNotifier extends Notifier<WeightState> {
     required File imageFile,
     bool persistir = true,
     String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     final result = await _repository.estimarPesoPorIa(
@@ -103,6 +104,7 @@ class WeightNotifier extends Notifier<WeightState> {
       imagenCenital: imageFile,
       persistir: persistir,
       anguloVista: anguloVista,
+      tiempoCaptura: tiempoCaptura,
     );
 
     return result.fold(

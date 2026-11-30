@@ -8,6 +8,7 @@ import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
+import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class WeightRepositoryImpl implements WeightRepository {
   final WeightRemoteDataSource remoteDataSource;
@@ -47,7 +48,7 @@ class WeightRepositoryImpl implements WeightRepository {
       'corral_id': ?resolvedCorralUuid,
       'peso_kg': peso,
       'metodo': tipo.toLowerCase().contains('ia') ? 'vision_ai' : 'manual',
-      'tiempo': fecha.toIso8601String(),
+      'tiempo': instanteUtc(fecha),
       if (observaciones != null && observaciones.trim().isNotEmpty)
         'observaciones': observaciones.trim(),
     };
@@ -97,7 +98,10 @@ class WeightRepositoryImpl implements WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
   }) async {
+    // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
+    final capturadaEn = tiempoCaptura ?? DateTime.now();
     final resolvedAnimalUuid =
         animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
     final resolvedCorralUuid =
@@ -111,6 +115,7 @@ class WeightRepositoryImpl implements WeightRepository {
         'persistir': 'true',
         'angulo_vista': anguloVista,
         'modo_movil': 'true',
+        'tiempo_captura': instanteUtc(capturadaEn),
       };
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.iaEstimarPeso,
@@ -144,6 +149,7 @@ class WeightRepositoryImpl implements WeightRepository {
         imagenCenital: imagenCenital,
         persistir: persistir,
         anguloVista: anguloVista,
+        tiempoCaptura: capturadaEn,
       );
       return Right(result);
     } on NoInternetException {

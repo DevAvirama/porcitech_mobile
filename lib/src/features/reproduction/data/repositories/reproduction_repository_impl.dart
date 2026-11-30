@@ -7,6 +7,7 @@ import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/reproduction/data/datasources/reproduction_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/reproduction/domain/entities/reproduction_event_entity.dart';
 import 'package:porcitech_mobile/src/features/reproduction/domain/repositories/reproduction_repository.dart';
+import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class ReproductionRepositoryImpl implements ReproductionRepository {
   final ReproductionRemoteDataSource remoteDataSource;
@@ -174,7 +175,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
       'hembra_id': ?resolvedHembraUuid,
       if (hembraPendiente) '_local_animal_ref': porcinoId,
       'corral_maternidad_id': ?resolvedCorralUuid,
-      'fecha_parto': fecha.toIso8601String(),
+      'fecha_parto': instanteUtc(fecha),
       'numero_parto': numeroParto,
       'nacidos_vivos': nacidosVivos,
       'nacidos_muertos': nacidosMuertos,

@@ -2,6 +2,7 @@ import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../domain/entities/reproduction_event_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class ReproductionRemoteDataSource {
   Future<List<ReproductionServiceEntity>> getServicios();
@@ -211,7 +212,7 @@ class ReproductionRemoteDataSourceImpl implements ReproductionRemoteDataSource {
       final payload = <String, dynamic>{
         'hembra_id': ?resolvedHembraUuid,
         'corral_maternidad_id': ?resolvedCorralUuid,
-        'fecha_parto': fecha.toIso8601String(),
+        'fecha_parto': instanteUtc(fecha),
         'numero_parto': numeroParto,
         'nacidos_vivos': nacidosVivos,
         'nacidos_muertos': nacidosMuertos,

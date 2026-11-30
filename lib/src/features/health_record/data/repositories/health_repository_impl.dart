@@ -7,6 +7,7 @@ import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/health_record/data/datasources/health_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/health_record/domain/entities/health_event_entity.dart';
 import 'package:porcitech_mobile/src/features/health_record/domain/repositories/health_repository.dart';
+import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class HealthRepositoryImpl implements HealthRepository {
   final HealthRemoteDataSource remoteDataSource;
@@ -73,7 +74,7 @@ class HealthRepositoryImpl implements HealthRepository {
       'diagnostico': diagnostico != null && diagnostico.trim().isNotEmpty
           ? diagnostico.trim()
           : 'Aplicación de $medicamento (Lote $loteBiologico)',
-      'fecha_tratamiento': fecha.toIso8601String(),
+      'fecha_tratamiento': instanteUtc(fecha),
       'tiempo_retiro_dias': diasRetiro,
       if (observaciones != null && observaciones.trim().isNotEmpty)
         'observaciones': observaciones.trim(),

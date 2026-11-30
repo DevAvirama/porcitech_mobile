@@ -2,6 +2,7 @@ import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../domain/entities/health_event_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class HealthRemoteDataSource {
   Future<HealthEventEntity> registrarEventoSanitario({
@@ -82,7 +83,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
           'diagnostico': diagnostico != null && diagnostico.trim().isNotEmpty
               ? diagnostico.trim()
               : 'Aplicación de $medicamento (Lote $loteBiologico)',
-          'fecha_tratamiento': fecha.toIso8601String(),
+          'fecha_tratamiento': instanteUtc(fecha),
           'tiempo_retiro_dias': diasRetiro,
           if (observaciones != null && observaciones.trim().isNotEmpty)
             'observaciones': observaciones.trim(),
