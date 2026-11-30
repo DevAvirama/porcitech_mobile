@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
@@ -49,57 +50,72 @@ class _InicioDeSesionPorcitechState
   }
 
   Future<void> _showServerConfigDialog(String currentUrl) async {
-    final uri = Uri.tryParse(currentUrl);
-    final currentHostPort = (uri != null && uri.host.isNotEmpty)
-        ? '${uri.host}:${uri.hasPort ? uri.port : 8000}'
-        : currentUrl;
+    final currentHostPort = ApiBaseUrlNotifier.etiquetaServidor(currentUrl);
     final ctrl = TextEditingController(text: currentHostPort);
+    const httpPermitido = ApiConstants.permiteHttpEnClaro;
+    String? errorTexto;
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(
-          'Conexión con Servidor Local',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Ingresa la IP de tu laptop en la red Wi-Fi (puerto 8000):',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                hintText: 'Ej: 192.168.1.7:8000',
-                prefixIcon: Icon(Icons.dns_rounded),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            httpPermitido
+                ? 'Conexión con Servidor Local'
+                : 'Conexión con Servidor',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                httpPermitido
+                    ? 'Ingresa la IP de tu laptop en la red Wi-Fi (puerto 8000):'
+                    : 'Ingresa la dirección segura (HTTPS) del servidor. '
+                        'Déjalo vacío para usar el servidor por defecto:',
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  hintText: httpPermitido
+                      ? 'Ej: 192.168.1.7:8000'
+                      : 'Ej: api.porcitech.me',
+                  prefixIcon: const Icon(Icons.dns_rounded),
+                  errorText: errorTexto,
+                  errorMaxLines: 3,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  await ref
+                      .read(apiBaseUrlProvider.notifier)
+                      .setServerUrl(ctrl.text);
+                } on FormatException catch (e) {
+                  setDialogState(() => errorTexto = e.message);
+                  return;
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.senaGreen,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text(httpPermitido ? 'Guardar IP' : 'Guardar'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await ref
-                  .read(apiBaseUrlProvider.notifier)
-                  .setServerUrl(ctrl.text);
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.senaGreen,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Guardar IP'),
-          ),
-        ],
       ),
     );
   }
@@ -109,10 +125,7 @@ class _InicioDeSesionPorcitechState
     final authState = ref.watch(authNotifierProvider);
     final isOffline = ref.watch(offlineModeProvider);
     final currentBaseUrl = ref.watch(apiBaseUrlProvider);
-    final parsedUri = Uri.tryParse(currentBaseUrl);
-    final serverLabel = (parsedUri != null && parsedUri.host.isNotEmpty)
-        ? '${parsedUri.host}:${parsedUri.hasPort ? parsedUri.port : 8000}'
-        : currentBaseUrl;
+    final serverLabel = ApiBaseUrlNotifier.etiquetaServidor(currentBaseUrl);
 
     const inputFill = Color(0xFFF6F7FB);
     const offlineBg = Color(0xFFEEF9F8);
@@ -485,7 +498,9 @@ class _InicioDeSesionPorcitechState
                         color: AppColors.senaBlue,
                       ),
                       label: Text(
-                        'Servidor: $serverLabel (Cambiar IP)',
+                        ApiConstants.permiteHttpEnClaro
+                            ? 'Servidor: $serverLabel (Cambiar IP)'
+                            : 'Servidor: $serverLabel (Cambiar)',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,

@@ -1,13 +1,31 @@
 /// Constantes de configuración de red y endpoints para la API FastAPI de PorciTech.
-/// Flutter se comunica exclusivamente con la API REST vía HTTP/HTTPS.
+/// Flutter se comunica exclusivamente con la API REST vía HTTPS (HTTP solo en debug).
 class ApiConstants {
   ApiConstants._();
 
-  /// URL Base configurable mediante `--dart-define=API_BASE_URL=...` o por defecto la IP LAN del host.
-  static const String defaultBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://192.168.1.7:8000/api/v1',
-  );
+  /// `true` solo en builds debug (`flutter run`); release y profile son `false`.
+  static const bool esBuildDebug = !bool.fromEnvironment('dart.vm.product') &&
+      !bool.fromEnvironment('dart.vm.profile');
+
+  /// S9: el HTTP en claro solo está permitido en debug. En release/profile el
+  /// `network_security_config` de Android lo bloquea, así que la app tampoco
+  /// lo propone ni lo acepta en el selector manual de servidor.
+  static const bool permiteHttpEnClaro = esBuildDebug;
+
+  /// API de producción (HTTPS detrás de Caddy).
+  static const String productionBaseUrl = 'https://api.porcitech.me/api/v1';
+
+  /// API de desarrollo en la LAN (solo tiene sentido en builds debug).
+  static const String devLanBaseUrl = 'http://192.168.1.7:8000/api/v1';
+
+  /// Valor de `--dart-define=API_BASE_URL=...` (vacío si no se definió).
+  static const String _apiBaseUrlDefinida = String.fromEnvironment('API_BASE_URL');
+
+  /// URL base por defecto: `--dart-define=API_BASE_URL` si se definió; si no,
+  /// la API de producción en release/profile y la IP LAN en debug.
+  static const String defaultBaseUrl = _apiBaseUrlDefinida != ''
+      ? _apiBaseUrlDefinida
+      : (esBuildDebug ? devLanBaseUrl : productionBaseUrl);
   static const String localDevBaseUrl = 'http://10.0.2.2:8000/api/v1'; // Emulador Android
   static const String localHostBaseUrl = 'http://127.0.0.1:8000/api/v1'; // Host directo
 
