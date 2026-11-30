@@ -56,7 +56,7 @@ class WeightNotifier extends Notifier<WeightState> {
   WeightRepository get _repository => ref.read(weightRepositoryProvider);
 
   Future<bool> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
@@ -88,7 +88,7 @@ class WeightNotifier extends Notifier<WeightState> {
   }
 
   Future<IaWeightEstimationResult?> estimarConIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imageFile,

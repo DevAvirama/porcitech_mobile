@@ -1,4 +1,5 @@
 import 'package:fpdart/fpdart.dart';
+import 'package:uuid/uuid.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/storage/local_cache_service.dart';
@@ -11,6 +12,7 @@ import '../models/porcino_model.dart';
 class AnimalsRepositoryImpl implements AnimalsRepository {
   final AnimalsRemoteDataSource remoteDataSource;
   final LocalCacheService cacheService;
+  static const Uuid _uuid = Uuid();
 
   AnimalsRepositoryImpl({
     required this.remoteDataSource,
@@ -45,26 +47,30 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
   }
 
   @override
-  Future<Either<Failure, PorcinoEntity>> getPorcinoById(int id, {String? uuid}) async {
-    if (cacheService.isOfflineModeEnabled()) {
+  Future<Either<Failure, PorcinoEntity>> getPorcinoById(String id, {String? uuid}) async {
+    PorcinoEntity? buscarEnCache() {
       final list = _getCachedPorcinos();
-      final found = list.cast<PorcinoEntity?>().firstWhere(
-            (p) => p?.id == id || (uuid != null && p?.uuid == uuid),
+      return list.cast<PorcinoEntity?>().firstWhere(
+            (p) =>
+                p?.id == id ||
+                (p?.uuid != null && p?.uuid == (uuid ?? id)),
             orElse: () => null,
           );
+    }
+
+    // Un animal creado sin conexión solo existe en la caché hasta sincronizarse.
+    final uuidServidor = uuid ?? cacheService.resolverUuidServidorAnimal(id);
+    if (cacheService.isOfflineModeEnabled() || uuidServidor == null) {
+      final found = buscarEnCache();
       if (found != null) return Right(found);
       return const Left(NotFoundFailure('Porcino no localizado en almacenamiento local.'));
     }
 
     try {
-      final item = await remoteDataSource.getPorcinoById(id, uuid: uuid);
+      final item = await remoteDataSource.getPorcinoById(uuidServidor);
       return Right(item);
     } on AppException {
-      final list = _getCachedPorcinos();
-      final found = list.cast<PorcinoEntity?>().firstWhere(
-            (p) => p?.id == id || (uuid != null && p?.uuid == uuid),
-            orElse: () => null,
-          );
+      final found = buscarEnCache();
       if (found != null) return Right(found);
       return const Left(NotFoundFailure());
     } catch (e) {
@@ -110,14 +116,15 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
 
   @override
   Future<Either<Failure, List<PesoHistoricoItem>>> getHistorialPesajes(
-    int id, {
+    String id, {
     String? uuid,
   }) async {
-    if (cacheService.isOfflineModeEnabled()) {
+    final uuidServidor = uuid ?? cacheService.resolverUuidServidorAnimal(id);
+    if (cacheService.isOfflineModeEnabled() || uuidServidor == null) {
       return const Right([]);
     }
     try {
-      final items = await remoteDataSource.getHistorialPesajes(id, uuid: uuid);
+      final items = await remoteDataSource.getHistorialPesajes(uuidServidor);
       return Right(items);
     } catch (e) {
       return const Right([]);
@@ -131,20 +138,27 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
     required String raza,
     required String sexo,
     required DateTime fechaNacimiento,
-    required int loteId,
+    required String loteId,
     String? corralUuid,
     String estado = 'levante',
     double pesoInicialKg = 0.0,
   }) async {
-    final resolvedCorralUuid = corralUuid ?? LoteModel.resolveUuid(loteId);
+    final resolvedCorralUuid =
+        corralUuid ?? cacheService.resolverUuidServidorCorral(loteId);
+    // Corral creado sin conexión que el servidor aún no conoce.
+    final corralPendiente = loteId.isNotEmpty && resolvedCorralUuid == null;
     final lotes = _getCachedLotes();
     final matchedLote = lotes.cast<LoteEntity?>().firstWhere(
-          (l) => l?.id == loteId || (resolvedCorralUuid != null && l?.uuid == resolvedCorralUuid),
+          (l) =>
+              (loteId.isNotEmpty && l?.id == loteId) ||
+              (resolvedCorralUuid != null && l?.uuid == resolvedCorralUuid),
           orElse: () => null,
         );
 
+    final localRef = _uuid.v4();
     final newModel = PorcinoModel(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      id: localRef,
+      localRef: localRef,
       corralUuid: resolvedCorralUuid,
       codigo: codigo.trim(),
       codigoQr: 'QR-${codigo.trim()}',
@@ -153,7 +167,7 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
       sexo: sexo,
       fechaNacimiento: fechaNacimiento,
       loteId: loteId,
-      loteNombre: matchedLote?.codigo ?? 'Corral $loteId',
+      loteNombre: matchedLote?.codigo ?? 'Sin corral asignado',
       pesoActual: pesoInicialKg > 0 ? pesoInicialKg : 0.0,
       estadoSanitario: 'Sano',
       fase: estado,
@@ -174,7 +188,7 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
     }();
 
     final offlineAnimalPayload = <String, dynamic>{
-      '_local_animal_id': newModel.id,
+      '_local_animal_ref': localRef,
       'codigo_arete': codigo.trim(),
       'codigo_qr': 'QR-${codigo.trim()}',
       if (nombreAlias != null && nombreAlias.trim().isNotEmpty)
@@ -184,11 +198,11 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
       'fecha_nacimiento': fechaNacimiento.toIso8601String().split('T').first,
       'estado': normalizedEstado,
       'corral_id': ?resolvedCorralUuid,
-      if (resolvedCorralUuid == null) '_local_corral_id': loteId,
+      if (corralPendiente) '_local_corral_ref': loteId,
       'peso_actual_kg': pesoInicialKg,
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || corralPendiente) {
       await cacheService.enqueueSyncItem(
         endpoint: '/animales',
         method: 'POST',
@@ -206,7 +220,6 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
         raza: raza,
         sexo: sexo,
         fechaNacimiento: fechaNacimiento,
-        loteId: loteId,
         corralUuid: resolvedCorralUuid,
         estado: normalizedEstado,
         pesoInicialKg: pesoInicialKg,
@@ -259,8 +272,10 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
     required String galpon,
     int capacidadMaxima = 25,
   }) async {
+    final localRef = _uuid.v4();
     final model = LoteModel(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      id: localRef,
+      localRef: localRef,
       codigo: codigo,
       nombre: nombre,
       fase: fase,
@@ -285,7 +300,7 @@ class AnimalsRepositoryImpl implements AnimalsRepository {
     }
 
     final offlineLotePayload = <String, dynamic>{
-      '_local_corral_id': model.id,
+      '_local_corral_ref': localRef,
       'codigo': codigo.trim(),
       'descripcion': nombre.trim().isNotEmpty ? '${nombre.trim()} • $galpon' : galpon,
       'fase': faseBackend,

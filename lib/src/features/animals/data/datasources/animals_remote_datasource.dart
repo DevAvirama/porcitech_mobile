@@ -7,16 +7,16 @@ import '../models/porcino_model.dart';
 
 abstract class AnimalsRemoteDataSource {
   Future<List<PorcinoModel>> getPorcinos({String? query, String? filter});
-  Future<PorcinoModel> getPorcinoById(int id, {String? uuid});
+  /// [uuid] es el UUID del animal en el servidor.
+  Future<PorcinoModel> getPorcinoById(String uuid);
   Future<PorcinoModel> getPorcinoByQr(String codigo);
-  Future<List<PesoHistoricoItem>> getHistorialPesajes(int id, {String? uuid});
+  Future<List<PesoHistoricoItem>> getHistorialPesajes(String uuid);
   Future<PorcinoModel> createPorcino({
     required String codigo,
     String? nombreAlias,
     required String raza,
     required String sexo,
     required DateTime fechaNacimiento,
-    required int loteId,
     String? corralUuid,
     String estado = 'levante',
     double pesoInicialKg = 0.0,
@@ -107,14 +107,13 @@ class AnimalsRemoteDataSourceImpl implements AnimalsRemoteDataSource {
   }
 
   @override
-  Future<PorcinoModel> getPorcinoById(int id, {String? uuid}) async {
+  Future<PorcinoModel> getPorcinoById(String uuid) async {
     try {
-      final targetId = uuid ?? PorcinoModel.resolveUuid(id) ?? id;
-      final response = await _client.get(ApiConstants.porcinoById(targetId));
+      final response = await _client.get(ApiConstants.porcinoById(uuid));
       if (response.data is Map<String, dynamic>) {
         final map = Map<String, dynamic>.from(response.data as Map<String, dynamic>);
-        final resolvedUuid = map['id']?.toString() ?? targetId.toString();
-        final pesajes = await getHistorialPesajes(id, uuid: resolvedUuid);
+        final resolvedUuid = map['id']?.toString() ?? uuid;
+        final pesajes = await getHistorialPesajes(resolvedUuid);
         if (pesajes.isNotEmpty) {
           map['curva_crecimiento'] = pesajes
               .map((p) => {
@@ -142,7 +141,7 @@ class AnimalsRemoteDataSourceImpl implements AnimalsRemoteDataSource {
         final map = Map<String, dynamic>.from(response.data as Map<String, dynamic>);
         final resolvedUuid = map['id']?.toString();
         if (resolvedUuid != null) {
-          final pesajes = await getHistorialPesajes(0, uuid: resolvedUuid);
+          final pesajes = await getHistorialPesajes(resolvedUuid);
           if (pesajes.isNotEmpty) {
             map['curva_crecimiento'] = pesajes
                 .map((p) => {
@@ -166,12 +165,11 @@ class AnimalsRemoteDataSourceImpl implements AnimalsRemoteDataSource {
   }
 
   @override
-  Future<List<PesoHistoricoItem>> getHistorialPesajes(int id, {String? uuid}) async {
+  Future<List<PesoHistoricoItem>> getHistorialPesajes(String uuid) async {
     try {
-      final targetId = uuid ?? PorcinoModel.resolveUuid(id);
-      if (targetId == null || targetId.isEmpty) return [];
+      if (uuid.isEmpty) return [];
 
-      final response = await _client.get(ApiConstants.pesajesPorAnimal(targetId));
+      final response = await _client.get(ApiConstants.pesajesPorAnimal(uuid));
       if (response.data is List) {
         final list = (response.data as List)
             .whereType<Map<String, dynamic>>()
@@ -204,13 +202,11 @@ class AnimalsRemoteDataSourceImpl implements AnimalsRemoteDataSource {
     required String raza,
     required String sexo,
     required DateTime fechaNacimiento,
-    required int loteId,
     String? corralUuid,
     String estado = 'levante',
     double pesoInicialKg = 0.0,
   }) async {
     try {
-      final resolvedCorralUuid = corralUuid ?? LoteModel.resolveUuid(loteId);
       final cleanArete = codigo.trim();
       final payload = <String, dynamic>{
         'codigo_arete': cleanArete,
@@ -221,7 +217,7 @@ class AnimalsRemoteDataSourceImpl implements AnimalsRemoteDataSource {
         'sexo': sexo.toLowerCase().contains('macho') ? 'macho' : 'hembra',
         'fecha_nacimiento': fechaNacimiento.toIso8601String().split('T').first,
         'estado': _normalizeFaseForBackend(estado),
-        'corral_id': ?resolvedCorralUuid,
+        'corral_id': ?corralUuid,
         'peso_actual_kg': pesoInicialKg,
       };
 

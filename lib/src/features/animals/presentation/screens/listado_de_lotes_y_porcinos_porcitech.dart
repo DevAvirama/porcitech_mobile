@@ -232,7 +232,7 @@ class _ListadoDeLotesYPorcinosPorcitechState
                                 sexo: sexoSelected,
                                 fechaNacimiento:
                                     DateTime.now().subtract(const Duration(days: 45)),
-                                loteId: selectedLote?.id ?? 1,
+                                loteId: selectedLote?.id ?? '',
                                 corralUuid: selectedLote?.uuid,
                                 estado: estadoSelected,
                                 pesoInicialKg: peso ?? 0.0,

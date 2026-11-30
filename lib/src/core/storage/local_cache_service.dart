@@ -29,6 +29,19 @@ class LocalCacheService {
   static const String _keyCachedServices = 'porcitech_cached_services';
   static const String _keyLastCatalogSyncAt = 'porcitech_last_catalog_sync_at';
 
+  /// D8: mapa persistente "UUID local → UUID del servidor" de animales y
+  /// corrales creados sin conexión. Sustituye a los registros estáticos en
+  /// memoria (que se perdían al reiniciar la app sin red).
+  static const String _keyIdsServidor = 'porcitech_ids_servidor';
+  static const String tipoAnimales = 'animales';
+  static const String tipoCorrales = 'corrales';
+
+  /// Claves crudas de SharedPreferences que usa la migración v1 → v2.
+  static const String claveColaOffline = _keyOfflineQueue;
+  static const String claveAnimales = _keyCachedAnimals;
+  static const String claveLotes = _keyCachedLotes;
+  static const String claveIdsServidor = _keyIdsServidor;
+
   /// Inicializador asíncrono para inyección en el árbol de Riverpod.
   static Future<LocalCacheService> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -158,6 +171,121 @@ class LocalCacheService {
     return _withQueueLock(() async {
       await _prefs.remove(_keyOfflineQueue);
     });
+  }
+
+  // --- Identidad local → servidor (D8) ---
+  Map<String, String> _idsServidor(String tipo) {
+    final raw = getCachedJson(_keyIdsServidor);
+    if (raw is Map && raw[tipo] is Map) {
+      return (raw[tipo] as Map).map(
+        (k, v) => MapEntry(k.toString(), v.toString()),
+      );
+    }
+    return <String, String>{};
+  }
+
+  /// Registra que el registro local [refLocal] ya existe en el servidor como
+  /// [uuidServidor] ([tipo] es [tipoAnimales] o [tipoCorrales]).
+  Future<void> registrarUuidServidor({
+    required String tipo,
+    required String refLocal,
+    required String uuidServidor,
+  }) async {
+    if (refLocal.isEmpty || uuidServidor.isEmpty) return;
+    final raw = getCachedJson(_keyIdsServidor);
+    final todo = raw is Map
+        ? raw.map((k, v) => MapEntry(k.toString(), v))
+        : <String, dynamic>{};
+    final mapa = _idsServidor(tipo)..[refLocal] = uuidServidor;
+    todo[tipo] = mapa;
+    await cacheJson(_keyIdsServidor, todo);
+  }
+
+  Map<String, dynamic>? _buscarEnCache(String key, String ref) {
+    final cached = getCachedJson(key);
+    if (cached is! List) return null;
+    for (final m in cached.whereType<Map<String, dynamic>>()) {
+      if (m['id']?.toString() == ref ||
+          m['local_ref']?.toString() == ref ||
+          m['uuid']?.toString() == ref) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  /// `true` si hay un alta (`POST` a [endpointAlta]) sin enviar cuyo
+  /// `_local_*_ref` es [ref].
+  bool _altaPendienteEnCola(String endpointAlta, String refKey, String ref) {
+    return getOfflineQueue().any((item) {
+      if ((item['status']?.toString() ?? 'pendiente') == 'enviado') {
+        return false;
+      }
+      if (item['endpoint']?.toString() != endpointAlta) return false;
+      final p = item['payload'];
+      return p is Map && p[refKey]?.toString() == ref;
+    });
+  }
+
+  String? _resolverUuidServidor({
+    required String tipo,
+    required String cacheKey,
+    required String endpointAlta,
+    required String refKey,
+    required String? ref,
+    required bool asumirServidor,
+  }) {
+    if (ref == null || ref.trim().isEmpty) return null;
+    final mapeado = _idsServidor(tipo)[ref];
+    if (mapeado != null && mapeado.isNotEmpty) return mapeado;
+    final enCache = _buscarEnCache(cacheKey, ref);
+    if (enCache != null) {
+      final uuid = enCache['uuid']?.toString();
+      return (uuid != null && uuid.isNotEmpty) ? uuid : null;
+    }
+    if (_altaPendienteEnCola(endpointAlta, refKey, ref)) return null;
+    // D8: todo id es el UUID del servidor o un UUID local conocido por la
+    // caché, la cola o el mapa; si no es local, es el del servidor.
+    return asumirServidor ? ref : null;
+  }
+
+  /// UUID del servidor del animal identificado por [ref] (su UUID del servidor
+  /// o su UUID local). Devuelve `null` si el animal se creó sin conexión y el
+  /// servidor aún no lo conoce. Con [asumirServidor] en `false` (sincronizador)
+  /// una referencia desconocida también devuelve `null`.
+  String? resolverUuidServidorAnimal(String? ref, {bool asumirServidor = true}) =>
+      _resolverUuidServidor(
+        tipo: tipoAnimales,
+        cacheKey: _keyCachedAnimals,
+        endpointAlta: '/animales',
+        refKey: '_local_animal_ref',
+        ref: ref,
+        asumirServidor: asumirServidor,
+      );
+
+  /// UUID del servidor del corral identificado por [ref], o `null` (ver
+  /// [resolverUuidServidorAnimal]).
+  String? resolverUuidServidorCorral(String? ref, {bool asumirServidor = true}) =>
+      _resolverUuidServidor(
+        tipo: tipoCorrales,
+        cacheKey: _keyCachedLotes,
+        endpointAlta: '/corrales',
+        refKey: '_local_corral_ref',
+        ref: ref,
+        asumirServidor: asumirServidor,
+      );
+
+  /// UUID del servidor del corral asignado al animal [refAnimal], o `null`.
+  String? resolverCorralUuidDeAnimal(String? refAnimal) {
+    if (refAnimal == null || refAnimal.trim().isEmpty) return null;
+    final m = _buscarEnCache(_keyCachedAnimals, refAnimal);
+    if (m == null) return null;
+    final corral = m['corral_id']?.toString();
+    if (corral != null && corral.isNotEmpty) return corral;
+    return resolverUuidServidorCorral(
+      m['lote_id']?.toString(),
+      asumirServidor: false,
+    );
   }
 
   // --- Caché de Registros Locales (Expedientes, Lotes, Inventario, Sanidad) ---

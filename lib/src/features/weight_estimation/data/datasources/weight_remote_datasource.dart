@@ -3,12 +3,11 @@ import 'package:dio/dio.dart';
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
-import '../../../animals/data/models/porcino_model.dart';
 import '../../domain/entities/weight_record_entity.dart';
 
 abstract class WeightRemoteDataSource {
   Future<WeightRecordEntity> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
@@ -18,7 +17,7 @@ abstract class WeightRemoteDataSource {
   });
 
   Future<IaWeightEstimationResult> estimarPesoPorIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imagenCenital,
@@ -34,7 +33,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
 
   @override
   Future<WeightRecordEntity> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
@@ -43,11 +42,9 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     String? observaciones,
   }) async {
     try {
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
       final payload = <String, dynamic>{
-        'id_cerdo': ?resolvedAnimalUuid,
-        'corral_id': ?resolvedCorralUuid,
+        'id_cerdo': ?animalUuid,
+        'corral_id': ?corralUuid,
         'peso_kg': peso,
         'metodo': tipo.toLowerCase().contains('ia') ? 'vision_ai' : 'manual',
         'tiempo': fecha.toIso8601String(),
@@ -62,17 +59,9 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
 
       final data = response.data;
       if (data is Map<String, dynamic>) {
-        int? parsedId;
         final rawId = data['id_registro'] ?? data['id'];
-        if (rawId is int) {
-          parsedId = rawId;
-        } else if (rawId != null) {
-          final idStr = rawId.toString().replaceAll('-', '');
-          parsedId = int.tryParse(idStr.length >= 8 ? idStr.substring(0, 8) : idStr, radix: 16) ??
-              rawId.toString().hashCode.abs();
-        }
         return WeightRecordEntity(
-          id: parsedId,
+          id: rawId?.toString(),
           porcinoId: porcinoId,
           peso: (data['peso_kg'] as num?)?.toDouble() ??
               (data['peso'] as num?)?.toDouble() ??
@@ -92,7 +81,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
 
   @override
   Future<IaWeightEstimationResult> estimarPesoPorIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imagenCenital,
@@ -101,11 +90,9 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
   }) async {
     try {
       final fileName = imagenCenital.path.split('/').last;
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
       final formData = FormData.fromMap({
-        'id_cerdo': ?resolvedAnimalUuid,
-        'corral_id': ?resolvedCorralUuid,
+        'id_cerdo': ?animalUuid,
+        'corral_id': ?corralUuid,
         'persistir': persistir.toString(),
         'angulo_vista': anguloVista,
         'modo_movil': 'true',

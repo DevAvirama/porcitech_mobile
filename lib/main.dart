@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/core/di/core_providers.dart';
+import 'src/core/storage/migracion_cache_v2.dart';
 import 'src/core/theme/app_theme.dart';
 import 'src/core/widgets/porcino_picker_sheet.dart';
 import 'src/core/widgets/porcitech_splash_screen.dart';
@@ -34,6 +35,16 @@ Future<void> main() async {
 
   // Inicialización de persistencia local previa a la inyección
   final sharedPreferences = await SharedPreferences.getInstance();
+
+  // D8: migración única de caché y cola offline a identidad UUID (esquema v2).
+  // Debe terminar antes de crear SyncNotifier, que lee la cola al iniciar.
+  try {
+    final resultado = await MigracionCacheV2(sharedPreferences).ejecutar();
+    if (resultado.ejecutada) debugPrint('[PorciTech] $resultado');
+  } catch (e, st) {
+    // Sin versión 2 guardada, la migración se reintenta en el próximo arranque.
+    debugPrint('[PorciTech] Migración de caché v2 fallida: $e\n$st');
+  }
 
   runApp(
     ProviderScope(

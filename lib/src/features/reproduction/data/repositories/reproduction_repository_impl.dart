@@ -3,7 +3,7 @@ import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/errors/exceptions.dart';
 import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
-import 'package:porcitech_mobile/src/features/animals/data/models/porcino_model.dart';
+import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/reproduction/data/datasources/reproduction_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/reproduction/domain/entities/reproduction_event_entity.dart';
 import 'package:porcitech_mobile/src/features/reproduction/domain/repositories/reproduction_repository.dart';
@@ -32,7 +32,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
   @override
   Future<Either<Failure, ReproductionServiceEntity>> registrarServicio({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     required String tipoServicio,
@@ -40,7 +40,10 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
     required DateTime fechaServicio,
     String? observaciones,
   }) async {
-    final resolvedHembraUuid = hembraUuid ?? PorcinoModel.resolveUuid(porcinoId);
+    // D8: null solo si la cerda se creó sin conexión y aún no se sincroniza.
+    final resolvedHembraUuid =
+        hembraUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final hembraPendiente = resolvedHembraUuid == null && porcinoId.isNotEmpty;
     final localEntity = ReproductionServiceEntity(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       hembraUuid: resolvedHembraUuid ?? '',
@@ -55,6 +58,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
     final offlinePayload = <String, dynamic>{
       'hembra_id': ?resolvedHembraUuid,
+      if (hembraPendiente) '_local_animal_ref': porcinoId,
       'tipo_servicio': tipoServicio,
       if (codigoPajilla != null && codigoPajilla.trim().isNotEmpty)
         'codigo_pajilla_macho': codigoPajilla.trim(),
@@ -64,7 +68,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
         'observaciones': observaciones.trim(),
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || hembraPendiente) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.eventosReproductivos,
         method: 'POST',
@@ -136,7 +140,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
   @override
   Future<Either<Failure, ReproductionEventEntity>> registrarParto({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     String? corralMaternidadUuid,
     required DateTime fecha,
@@ -147,12 +151,14 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
     int numeroParto = 1,
     String? observaciones,
   }) async {
-    final resolvedHembraUuid = hembraUuid ?? PorcinoModel.resolveUuid(porcinoId);
+    // D8: null solo si la cerda se creó sin conexión y aún no se sincroniza.
+    final resolvedHembraUuid =
+        hembraUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final hembraPendiente = resolvedHembraUuid == null && porcinoId.isNotEmpty;
     final resolvedCorralUuid =
-        corralMaternidadUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+        corralMaternidadUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
 
     final localEntity = ReproductionEventEntity(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       porcinoId: porcinoId,
       hembraUuid: resolvedHembraUuid,
       fecha: fecha,
@@ -166,6 +172,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
     final offlinePayload = <String, dynamic>{
       'hembra_id': ?resolvedHembraUuid,
+      if (hembraPendiente) '_local_animal_ref': porcinoId,
       'corral_maternidad_id': ?resolvedCorralUuid,
       'fecha_parto': fecha.toIso8601String(),
       'numero_parto': numeroParto,
@@ -177,12 +184,12 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
         'observaciones': observaciones.trim(),
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || hembraPendiente) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.partos,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Parto cerda #$porcinoId: $nacidosVivos vivos ($pesoTotalCamadaKg kg)',
+        description: 'Parto cerda #${etiquetaCorta(porcinoId)}: $nacidosVivos vivos ($pesoTotalCamadaKg kg)',
       );
       return Right(localEntity);
     }
@@ -209,7 +216,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
         endpoint: ApiConstants.partos,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Parto cerda #$porcinoId: $nacidosVivos vivos ($pesoTotalCamadaKg kg)',
+        description: 'Parto cerda #${etiquetaCorta(porcinoId)}: $nacidosVivos vivos ($pesoTotalCamadaKg kg)',
       );
       return Right(localEntity);
     } catch (e) {
@@ -232,7 +239,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
   @override
   Future<Either<Failure, WeaningEventEntity>> registrarDestete({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     String? corralDestinoUuid,
@@ -242,7 +249,10 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
     int diasLactancia = 21,
     String? observaciones,
   }) async {
-    final resolvedHembraUuid = hembraUuid ?? PorcinoModel.resolveUuid(porcinoId);
+    // D8: null solo si la cerda se creó sin conexión y aún no se sincroniza.
+    final resolvedHembraUuid =
+        hembraUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final hembraPendiente = resolvedHembraUuid == null && porcinoId.isNotEmpty;
     final localEntity = WeaningEventEntity(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       hembraUuid: resolvedHembraUuid ?? '',
@@ -256,6 +266,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
 
     final offlinePayload = <String, dynamic>{
       'hembra_id': ?resolvedHembraUuid,
+      if (hembraPendiente) '_local_animal_ref': porcinoId,
       'corral_destino_id': ?corralDestinoUuid,
       'fecha_destete': fechaDestete.toIso8601String().split('T').first,
       'lechones_destetados': lechonesDestetados,
@@ -265,7 +276,7 @@ class ReproductionRepositoryImpl implements ReproductionRepository {
         'observaciones': observaciones.trim(),
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || hembraPendiente) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.destetes,
         method: 'POST',

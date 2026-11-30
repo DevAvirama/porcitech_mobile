@@ -81,7 +81,7 @@ class ReproductionNotifier extends Notifier<ReproductionState> {
   }
 
   Future<bool> registrarServicio({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     required String tipoServicio,
@@ -130,7 +130,7 @@ class ReproductionNotifier extends Notifier<ReproductionState> {
   }
 
   Future<bool> registrarParto({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     String? corralMaternidadUuid,
     required DateTime fecha,
@@ -173,7 +173,7 @@ class ReproductionNotifier extends Notifier<ReproductionState> {
   }
 
   Future<bool> registrarDestete({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     String? corralDestinoUuid,

@@ -8,12 +8,13 @@ abstract class AnimalsRepository {
     String? filter,
   });
 
-  Future<Either<Failure, PorcinoEntity>> getPorcinoById(int id, {String? uuid});
+  /// [id] es el UUID del animal en la app (del servidor o local).
+  Future<Either<Failure, PorcinoEntity>> getPorcinoById(String id, {String? uuid});
 
   Future<Either<Failure, PorcinoEntity>> getPorcinoByQr(String codigo);
 
   Future<Either<Failure, List<PesoHistoricoItem>>> getHistorialPesajes(
-    int id, {
+    String id, {
     String? uuid,
   });
 
@@ -23,7 +24,7 @@ abstract class AnimalsRepository {
     required String raza,
     required String sexo,
     required DateTime fechaNacimiento,
-    required int loteId,
+    required String loteId,
     String? corralUuid,
     String estado = 'levante',
     double pesoInicialKg = 0.0,

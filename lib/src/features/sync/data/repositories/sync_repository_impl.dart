@@ -40,105 +40,98 @@ class SyncRepositoryImpl implements SyncRepository {
     }).toList();
   }
 
-  Map<String, dynamic> _resolvePendingRefs(
+  static const String _refAnimal = '_local_animal_ref';
+  static const String _refCorral = '_local_corral_ref';
+  static const String _legacyAnimal = '_local_animal_id';
+  static const String _legacyCorral = '_local_corral_id';
+
+  static bool _esAlta(String endpoint, String alta) =>
+      endpoint == alta || endpoint == '/api/v1$alta';
+
+  /// Resuelve las referencias `_local_*_ref` del elemento a UUID del servidor
+  /// (D8). Devuelve el elemento (el mismo objeto si no cambió) y, si alguna
+  /// referencia aún no se puede resolver, el mensaje de error visible; en ese
+  /// caso el elemento no debe enviarse.
+  ({Map<String, dynamic> item, String? error}) _resolvePendingRefs(
     Map<String, dynamic> item,
-    Map<int, String> corralUuidMap,
-    Map<int, String> animalUuidMap,
   ) {
     final payload = item['payload'] is Map<String, dynamic>
         ? Map<String, dynamic>.from(item['payload'] as Map<String, dynamic>)
         : <String, dynamic>{};
+    final endpoint = item['endpoint']?.toString() ?? '';
+
+    // Referencia entera v1 que la migración no pudo resolver: no se envía.
+    if (payload.containsKey(_legacyAnimal) || payload.containsKey(_legacyCorral)) {
+      return (
+        item: item,
+        error: item['errorMessage']?.toString() ??
+            'Registro anterior a la actualización con una referencia que no '
+                'se pudo identificar. Revíselo y regístrelo de nuevo.',
+      );
+    }
+
     bool changed = false;
+    final errores = <String>[];
 
-    final localCorralId = (payload['_local_corral_id'] as num?)?.toInt();
-    if (localCorralId != null && corralUuidMap.containsKey(localCorralId)) {
-      final uuid = corralUuidMap[localCorralId]!;
-      payload.putIfAbsent('corral_id', () => uuid);
-      if (item['endpoint'] == '/reproduccion/partos' && !payload.containsKey('corral_maternidad_id')) {
-        payload['corral_maternidad_id'] = uuid;
+    final corralRef = payload[_refCorral]?.toString();
+    if (corralRef != null && !_esAlta(endpoint, '/corrales')) {
+      final uuid = cacheService.resolverUuidServidorCorral(
+        corralRef,
+        asumirServidor: false,
+      );
+      if (uuid == null) {
+        errores.add('el corral creado sin conexión');
+      } else {
+        payload.putIfAbsent('corral_id', () => uuid);
+        if (endpoint.contains('/reproduccion/partos')) {
+          payload.putIfAbsent('corral_maternidad_id', () => uuid);
+        }
+        if (endpoint.contains('/reproduccion/destetes')) {
+          payload.putIfAbsent('corral_destino_id', () => uuid);
+        }
+        payload.remove(_refCorral);
+        changed = true;
       }
-      if (item['endpoint'] == '/reproduccion/destetes' && !payload.containsKey('corral_destino_id')) {
-        payload['corral_destino_id'] = uuid;
-      }
-      changed = true;
     }
 
-    final localAnimalId = (payload['_local_animal_id'] as num?)?.toInt();
-    if (localAnimalId != null && animalUuidMap.containsKey(localAnimalId)) {
-      final uuid = animalUuidMap[localAnimalId]!;
-      final ep = item['endpoint']?.toString() ?? '';
-      if (ep.contains('/pesajes')) {
-        payload.putIfAbsent('id_cerdo', () => uuid);
-      } else if (ep.contains('/sanidad')) {
-        payload.putIfAbsent('animal_id', () => uuid);
-      } else if (ep.contains('/reproduccion')) {
-        payload.putIfAbsent('hembra_id', () => uuid);
+    final animalRef = payload[_refAnimal]?.toString();
+    if (animalRef != null && !_esAlta(endpoint, '/animales')) {
+      final uuid = cacheService.resolverUuidServidorAnimal(
+        animalRef,
+        asumirServidor: false,
+      );
+      if (uuid == null) {
+        errores.add('el animal creado sin conexión');
+      } else {
+        if (endpoint.contains('/pesajes')) {
+          payload.putIfAbsent('id_cerdo', () => uuid);
+        } else if (endpoint.contains('/sanidad')) {
+          payload.putIfAbsent('animal_id', () => uuid);
+        } else if (endpoint.contains('/reproduccion')) {
+          payload.putIfAbsent('hembra_id', () => uuid);
+        } else {
+          payload.putIfAbsent('animal_id', () => uuid);
+        }
+        payload.remove(_refAnimal);
+        changed = true;
       }
-      changed = true;
     }
 
-    if (!changed) return item;
-    return {...item, 'payload': payload};
+    final resolved = changed ? {...item, 'payload': payload} : item;
+    if (errores.isEmpty) return (item: resolved, error: null);
+    return (
+      item: resolved,
+      error: 'Aún no se puede enviar: ${errores.join(' y ')} todavía no '
+          'existe en el servidor. Sincronice primero su registro (debe estar '
+          'antes en la cola) y vuelva a intentar.',
+    );
   }
 
-  void _hydrateUuidRegistriesFromCache() {
-    final cachedLotes = cacheService.getCachedJson(cacheService.keyCachedLotes);
-    if (cachedLotes is List) {
-      for (final raw in cachedLotes.whereType<Map<String, dynamic>>()) {
-        LoteModel.fromJson(raw);
-      }
-    }
-    final cachedAnimals = cacheService.getCachedJson(cacheService.keyCachedAnimals);
-    if (cachedAnimals is List) {
-      for (final raw in cachedAnimals.whereType<Map<String, dynamic>>()) {
-        PorcinoModel.fromJson(raw);
-      }
-    }
-  }
-
-  Future<void> _persistCreatedUuidInCache({
-    int? localCorralId,
-    int? localAnimalId,
-    required String serverUuid,
-    String? corralUuid,
-  }) async {
-    if (localCorralId != null) {
-      final cachedLotes = cacheService.getCachedJson(cacheService.keyCachedLotes);
-      if (cachedLotes is List) {
-        final updated = cachedLotes.whereType<Map<String, dynamic>>().map((m) {
-          if (LoteModel.parseNumericId(m['id']) == localCorralId) {
-            return {...m, 'uuid': serverUuid};
-          }
-          return m;
-        }).toList();
-        await cacheService.cacheJson(cacheService.keyCachedLotes, updated);
-      }
-    }
-    if (localAnimalId != null) {
-      final cachedAnimals =
-          cacheService.getCachedJson(cacheService.keyCachedAnimals);
-      if (cachedAnimals is List) {
-        final updated = cachedAnimals.whereType<Map<String, dynamic>>().map((m) {
-          if (LoteModel.parseNumericId(m['id']) == localAnimalId) {
-            return {
-              ...m,
-              'uuid': serverUuid,
-              if (corralUuid != null && corralUuid.isNotEmpty)
-                'corral_id': corralUuid,
-            };
-          }
-          return m;
-        }).toList();
-        await cacheService.cacheJson(cacheService.keyCachedAnimals, updated);
-      }
-    }
-  }
-
+  /// Tras crear en el servidor un corral o animal dado de alta sin conexión,
+  /// guarda la relación "UUID local → UUID del servidor" y actualiza la caché.
   Future<void> _captureCreatedUuids(
     Map<String, dynamic> item,
     dynamic responseData,
-    Map<int, String> corralUuidMap,
-    Map<int, String> animalUuidMap,
   ) async {
     if (responseData is! Map<String, dynamic>) return;
     final serverUuid = responseData['id']?.toString();
@@ -148,48 +141,99 @@ class SyncRepositoryImpl implements SyncRepository {
         : const <String, dynamic>{};
     final endpoint = item['endpoint']?.toString() ?? '';
 
-    if (endpoint.contains('/corrales')) {
-      final localId = (payload['_local_corral_id'] as num?)?.toInt();
-      if (localId != null) {
-        corralUuidMap[localId] = serverUuid;
-        LoteModel.registerUuid(localId, serverUuid);
-        await _persistCreatedUuidInCache(
-          localCorralId: localId,
-          serverUuid: serverUuid,
-        );
+    if (_esAlta(endpoint, '/corrales')) {
+      final localRef = payload[_refCorral]?.toString();
+      if (localRef == null || localRef.isEmpty) return;
+      await cacheService.registrarUuidServidor(
+        tipo: LocalCacheService.tipoCorrales,
+        refLocal: localRef,
+        uuidServidor: serverUuid,
+      );
+      final cachedLotes = cacheService.getCachedJson(cacheService.keyCachedLotes);
+      if (cachedLotes is List) {
+        final updated = cachedLotes.whereType<Map<String, dynamic>>().map((m) {
+          if (m['id']?.toString() == localRef ||
+              m['local_ref']?.toString() == localRef) {
+            return {...m, 'id': serverUuid, 'uuid': serverUuid, 'local_ref': localRef};
+          }
+          return m;
+        }).toList();
+        await cacheService.cacheJson(cacheService.keyCachedLotes, updated);
       }
-    } else if (endpoint.contains('/animales')) {
-      final localId = (payload['_local_animal_id'] as num?)?.toInt();
-      if (localId != null) {
-        final serverCorralUuid = responseData['corral_id']?.toString();
-        animalUuidMap[localId] = serverUuid;
-        PorcinoModel.registerUuids(
-          id: localId,
-          uuid: serverUuid,
-          corralUuid: serverCorralUuid,
-        );
-        await _persistCreatedUuidInCache(
-          localAnimalId: localId,
-          serverUuid: serverUuid,
-          corralUuid: serverCorralUuid,
-        );
+      final cachedAnimals = cacheService.getCachedJson(cacheService.keyCachedAnimals);
+      if (cachedAnimals is List) {
+        final updated = cachedAnimals.whereType<Map<String, dynamic>>().map((m) {
+          if (m['lote_id']?.toString() == localRef) {
+            return {...m, 'lote_id': serverUuid, 'corral_id': serverUuid};
+          }
+          return m;
+        }).toList();
+        await cacheService.cacheJson(cacheService.keyCachedAnimals, updated);
+      }
+    } else if (_esAlta(endpoint, '/animales')) {
+      final localRef = payload[_refAnimal]?.toString();
+      if (localRef == null || localRef.isEmpty) return;
+      await cacheService.registrarUuidServidor(
+        tipo: LocalCacheService.tipoAnimales,
+        refLocal: localRef,
+        uuidServidor: serverUuid,
+      );
+      final serverCorralUuid = responseData['corral_id']?.toString();
+      final cachedAnimals = cacheService.getCachedJson(cacheService.keyCachedAnimals);
+      if (cachedAnimals is List) {
+        final updated = cachedAnimals.whereType<Map<String, dynamic>>().map((m) {
+          if (m['id']?.toString() == localRef ||
+              m['local_ref']?.toString() == localRef) {
+            return {
+              ...m,
+              'id': serverUuid,
+              'uuid': serverUuid,
+              'local_ref': localRef,
+              if (serverCorralUuid != null && serverCorralUuid.isNotEmpty) ...{
+                'corral_id': serverCorralUuid,
+                'lote_id': serverCorralUuid,
+              },
+            };
+          }
+          return m;
+        }).toList();
+        await cacheService.cacheJson(cacheService.keyCachedAnimals, updated);
       }
     }
   }
 
-  Future<bool> _dispatchSingleRawItem(
-    Map<String, dynamic> item, {
-    Map<int, String>? corralUuidMap,
-    Map<int, String>? animalUuidMap,
-  }) async {
+  /// Persiste el resultado de [_resolvePendingRefs]; si hay error, deja el
+  /// elemento en `error` con el mensaje (sin enviarlo ni borrarlo).
+  Future<bool> _prepareItem(
+    Map<String, dynamic> rawItem,
+    ({Map<String, dynamic> item, String? error}) resolved,
+  ) async {
+    final itemId = resolved.item['id']?.toString() ?? '';
+    if (itemId.isEmpty) return resolved.error == null;
+    if (!identical(resolved.item, rawItem)) {
+      await cacheService.updateSyncItem(
+        itemId,
+        payloadOverride: resolved.item['payload'] as Map<String, dynamic>?,
+      );
+    }
+    if (resolved.error != null) {
+      await cacheService.updateSyncItem(
+        itemId,
+        status: 'error',
+        errorMessage: resolved.error,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> _dispatchSingleRawItem(Map<String, dynamic> item) async {
     final itemId = item['id']?.toString() ?? '';
     final retries = (item['retryCount'] as num?)?.toInt() ?? 0;
 
     try {
       final respData = await remoteDataSource.sendSingleItem(item);
-      if (corralUuidMap != null && animalUuidMap != null) {
-        await _captureCreatedUuids(item, respData, corralUuidMap, animalUuidMap);
-      }
+      await _captureCreatedUuids(item, respData);
       if (itemId.isNotEmpty) {
         await cacheService.updateSyncItem(
           itemId,
@@ -259,27 +303,14 @@ class SyncRepositoryImpl implements SyncRepository {
         .toList();
     if (pendingFifo.isEmpty) return const Right(0);
 
-    _hydrateUuidRegistriesFromCache();
-    final corralUuidMap = Map<int, String>.from(LoteModel.uuidRegistrySnapshot);
-    final animalUuidMap = Map<int, String>.from(PorcinoModel.uuidRegistrySnapshot);
     int totalProcessed = 0;
 
+    // FIFO: el alta de un animal/corral creado sin conexión va antes que sus
+    // pesajes o tratamientos, que se resuelven con el UUID recién capturado.
     for (final rawItem in pendingFifo) {
-      final resolvedItem = _resolvePendingRefs(rawItem, corralUuidMap, animalUuidMap);
-      if (!identical(resolvedItem, rawItem)) {
-        final itemId = resolvedItem['id']?.toString() ?? '';
-        if (itemId.isNotEmpty) {
-          await cacheService.updateSyncItem(
-            itemId,
-            payloadOverride: resolvedItem['payload'] as Map<String, dynamic>?,
-          );
-        }
-      }
-      final ok = await _dispatchSingleRawItem(
-        resolvedItem,
-        corralUuidMap: corralUuidMap,
-        animalUuidMap: animalUuidMap,
-      );
+      final resolved = _resolvePendingRefs(rawItem);
+      if (!await _prepareItem(rawItem, resolved)) continue;
+      final ok = await _dispatchSingleRawItem(resolved.item);
       if (ok) {
         totalProcessed++;
       }
@@ -305,22 +336,14 @@ class SyncRepositoryImpl implements SyncRepository {
     if (match == null) {
       return const Left(NotFoundFailure('El evento ya no está en la cola local.'));
     }
-    _hydrateUuidRegistriesFromCache();
-    final corralUuidMap = Map<int, String>.from(LoteModel.uuidRegistrySnapshot);
-    final animalUuidMap = Map<int, String>.from(PorcinoModel.uuidRegistrySnapshot);
-    final resolvedMatch = _resolvePendingRefs(match, corralUuidMap, animalUuidMap);
-    if (!identical(resolvedMatch, match)) {
-      await cacheService.updateSyncItem(
-        id,
-        payloadOverride: resolvedMatch['payload'] as Map<String, dynamic>?,
-      );
+    final resolved = _resolvePendingRefs(match);
+    if (resolved.error != null) {
+      await _prepareItem(match, resolved);
+      return Left(ServerFailure(resolved.error!));
     }
+    await _prepareItem(match, resolved);
     await cacheService.markSyncItemForRetry(id);
-    final ok = await _dispatchSingleRawItem(
-      resolvedMatch,
-      corralUuidMap: corralUuidMap,
-      animalUuidMap: animalUuidMap,
-    );
+    final ok = await _dispatchSingleRawItem(resolved.item);
     if (ok) return const Right(true);
 
     final updated = cacheService.getOfflineQueue().cast<Map<String, dynamic>?>().firstWhere(
