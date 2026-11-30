@@ -35,6 +35,15 @@ class IaWeightEstimationResult extends Equatable {
   final String? anguloVista;
   final bool persistido;
 
+  /// V9: cómo se obtuvo la escala (`aruco_en_vivo`, `fabrica_cenital`, …).
+  final String? metodoCalibracion;
+
+  /// V9: aviso del servidor sobre la calidad de la estimación.
+  final String? advertencia;
+
+  /// D1: el `id_local` ya estaba registrado y el servidor devolvió el previo.
+  final bool reintento;
+
   const IaWeightEstimationResult({
     required this.porcinoId,
     required this.pesoEstimado,
@@ -48,6 +57,9 @@ class IaWeightEstimationResult extends Equatable {
     this.imagenAnotadaBase64,
     this.anguloVista,
     this.persistido = false,
+    this.metodoCalibracion,
+    this.advertencia,
+    this.reintento = false,
   });
 
   @override
@@ -64,5 +76,8 @@ class IaWeightEstimationResult extends Equatable {
         imagenAnotadaBase64,
         anguloVista,
         persistido,
+        metodoCalibracion,
+        advertencia,
+        reintento,
       ];
 }

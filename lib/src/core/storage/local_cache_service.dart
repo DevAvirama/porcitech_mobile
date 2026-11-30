@@ -19,6 +19,13 @@ class LocalCacheService {
   }
 
   static const String _keyOfflineMode = 'porcitech_offline_mode_enabled';
+  static const String _keyTamanoMarcadorCm = 'porcitech_tamano_marcador_cm';
+
+  /// V9: lado del marcador ArUco impreso (cm). Mismo rango que el backend
+  /// (`tamano_marcador_cm`: > 1 y <= 100).
+  static const double tamanoMarcadorPorDefectoCm = 10.0;
+
+  static bool tamanoMarcadorValido(double cm) => cm.isFinite && cm > 1 && cm <= 100;
   static const String _keyOfflineQueue = 'porcitech_sync_offline_queue';
   static const String _keyCachedAnimals = 'porcitech_cached_animals';
   static const String _keyCachedLotes = 'porcitech_cached_lotes';
@@ -52,6 +59,21 @@ class LocalCacheService {
   // --- Modo Offline Forzado por el Usuario ---
   bool isOfflineModeEnabled() {
     return _prefs.getBool(_keyOfflineMode) ?? false;
+  }
+
+  double getTamanoMarcadorCm() {
+    final guardado = _prefs.getDouble(_keyTamanoMarcadorCm);
+    return guardado != null && tamanoMarcadorValido(guardado)
+        ? guardado
+        : tamanoMarcadorPorDefectoCm;
+  }
+
+  /// Lanza [ArgumentError] si [cm] está fuera de (1, 100].
+  Future<void> setTamanoMarcadorCm(double cm) async {
+    if (!tamanoMarcadorValido(cm)) {
+      throw ArgumentError.value(cm, 'cm', 'debe ser mayor que 1 y como máximo 100');
+    }
+    await _prefs.setDouble(_keyTamanoMarcadorCm, cm);
   }
 
   Future<void> setOfflineMode(bool enabled) async {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
+import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
@@ -47,6 +48,60 @@ class _AjustesDeCuentaPorcitechState
       return fallbackName.trim();
     }
     return 'Operario PorciTech';
+  }
+
+  static String _formatoCm(double cm) =>
+      cm == cm.roundToDouble() ? cm.toStringAsFixed(0) : cm.toStringAsFixed(1);
+
+  /// V9: el marcador es obligatorio en cada foto; su lado real fija la escala.
+  Future<void> _editarTamanoMarcador() async {
+    final actual = ref.read(tamanoMarcadorProvider);
+    final controller = TextEditingController(text: _formatoCm(actual));
+    String? error;
+    final nuevo = await showDialog<double>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Tamaño del marcador ArUco'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Lado del cuadro negro (cm)',
+              helperText: 'Mayor que 1 y hasta 100 cm. Por defecto, '
+                  '${_formatoCm(LocalCacheService.tamanoMarcadorPorDefectoCm)} cm.',
+              errorText: error,
+              suffixText: 'cm',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final valor = double.tryParse(
+                  controller.text.trim().replaceAll(',', '.'),
+                );
+                if (valor == null || !LocalCacheService.tamanoMarcadorValido(valor)) {
+                  setDialogState(
+                    () => error = 'Ingrese un valor mayor que 1 y hasta 100 cm',
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(valor);
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Sin dispose inmediato: la animación de cierre del diálogo aún lo usa.
+    if (nuevo == null || !mounted) return;
+    await ref.read(tamanoMarcadorProvider.notifier).actualizar(nuevo);
   }
 
   @override
@@ -333,6 +388,25 @@ class _AjustesDeCuentaPorcitechState
                     onChanged: (val) {
                       setState(() => _pushNotifications = val);
                     },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.qr_code_2_rounded,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text(
+                      'Tamaño del marcador ArUco',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      'Lado del cuadro impreso: '
+                      '${_formatoCm(ref.watch(tamanoMarcadorProvider))} cm. '
+                      'Se envía con cada foto de pesaje.',
+                      style: const TextStyle(fontSize: 12, color: AppColors.slateMuted),
+                    ),
+                    trailing: const Icon(Icons.edit_outlined, size: 20),
+                    onTap: _editarTamanoMarcador,
                   ),
                 ],
               ),

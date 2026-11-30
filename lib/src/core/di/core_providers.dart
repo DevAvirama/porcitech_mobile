@@ -159,3 +159,18 @@ class OfflineModeNotifier extends Notifier<bool> {
 
 final offlineModeProvider =
     NotifierProvider<OfflineModeNotifier, bool>(OfflineModeNotifier.new);
+
+/// V9: tamaño del marcador ArUco (cm) que se envía en cada foto de visión.
+class TamanoMarcadorNotifier extends Notifier<double> {
+  @override
+  double build() => ref.watch(localCacheServiceProvider).getTamanoMarcadorCm();
+
+  /// Lanza [ArgumentError] si el valor está fuera de (1, 100].
+  Future<void> actualizar(double cm) async {
+    await ref.read(localCacheServiceProvider).setTamanoMarcadorCm(cm);
+    state = cm;
+  }
+}
+
+final tamanoMarcadorProvider =
+    NotifierProvider<TamanoMarcadorNotifier, double>(TamanoMarcadorNotifier.new);

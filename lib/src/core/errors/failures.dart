@@ -6,15 +6,18 @@ abstract class Failure extends Equatable {
   final String message;
   final int? statusCode;
 
-  const Failure(this.message, [this.statusCode]);
+  /// `codigo` del backend cuando el fallo viene de un error HTTP (V9).
+  final String? codigo;
+
+  const Failure(this.message, [this.statusCode, this.codigo]);
 
   @override
-  List<Object?> get props => [message, statusCode];
+  List<Object?> get props => [message, statusCode, codigo];
 }
 
 /// Fallo por error de validación o solicitud incorrecta (HTTP 400).
 class ValidationFailure extends Failure {
-  const ValidationFailure(super.message, [super.statusCode = 400]);
+  const ValidationFailure(super.message, [super.statusCode = 400, super.codigo]);
 }
 
 /// Fallo por falta de credenciales o sesión expirada (HTTP 401).
@@ -29,12 +32,12 @@ class ForbiddenFailure extends Failure {
 
 /// Fallo por recurso no encontrado en el servidor (HTTP 404).
 class NotFoundFailure extends Failure {
-  const NotFoundFailure([super.message = 'El registro o animal solicitado no fue encontrado.', super.statusCode = 404]);
+  const NotFoundFailure([super.message = 'El registro o animal solicitado no fue encontrado.', super.statusCode = 404, super.codigo]);
 }
 
 /// Fallo de servidor interno en FastAPI (HTTP 500).
 class ServerFailure extends Failure {
-  const ServerFailure([super.message = 'Error interno en el servidor de PorciTech.', super.statusCode = 500]);
+  const ServerFailure([super.message = 'Error interno en el servidor de PorciTech.', super.statusCode = 500, super.codigo]);
 }
 
 /// Fallo por falta de conectividad a Internet o red en galpón.

@@ -6,6 +6,7 @@ import 'package:porcitech_mobile/src/features/weight_estimation/data/repositorie
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
 
 final weightRemoteDataSourceProvider = Provider<WeightRemoteDataSource>((ref) {
   final dioClient = ref.watch(dioClientProvider);
@@ -83,7 +84,7 @@ class WeightNotifier extends Notifier<WeightState> {
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: failure.message);
+        state = state.copyWith(isLoading: false, errorMessage: mensajeParaFallo(failure));
         return false;
       },
       (record) {
@@ -113,7 +114,7 @@ class WeightNotifier extends Notifier<WeightState> {
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: failure.message);
+        state = state.copyWith(isLoading: false, errorMessage: mensajeParaFallo(failure));
         return null;
       },
       (res) {

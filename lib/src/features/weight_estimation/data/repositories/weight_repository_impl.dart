@@ -93,7 +93,7 @@ class WeightRepositoryImpl implements WeightRepository {
       return Right(remote);
     } on AppException catch (e) {
       if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        return Left(ServerFailure(e.message, e.statusCode));
+        return Left(ServerFailure(e.message, e.statusCode, e.codigo));
       }
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.pesos,
@@ -118,6 +118,7 @@ class WeightRepositoryImpl implements WeightRepository {
   }) async {
     // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
     final capturadaEn = tiempoCaptura ?? DateTime.now();
+    final tamanoMarcadorCm = cacheService.getTamanoMarcadorCm();
     final resolvedAnimalUuid =
         animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
     final resolvedCorralUuid =
@@ -131,6 +132,8 @@ class WeightRepositoryImpl implements WeightRepository {
         'persistir': 'true',
         'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
+        'marcador_requerido': 'true',
+        'tamano_marcador_cm': tamanoMarcadorCm.toString(),
         'tiempo_captura': instanteUtc(capturadaEn),
       };
       await cacheService.enqueueSyncItem(
@@ -146,7 +149,6 @@ class WeightRepositoryImpl implements WeightRepository {
         unidad: 'kg',
         metodo: 'cola_offline',
         fecha: DateTime.now(),
-        confianzaIa: 0.0,
         anguloVista: ApiConstants.anguloVistaCenital,
         persistido: false,
       );
@@ -165,6 +167,7 @@ class WeightRepositoryImpl implements WeightRepository {
         imagenCenital: imagenCenital,
         persistir: persistir,
         tiempoCaptura: capturadaEn,
+        tamanoMarcadorCm: tamanoMarcadorCm,
       );
       return Right(result);
     } on NoInternetException {
@@ -172,7 +175,7 @@ class WeightRepositoryImpl implements WeightRepository {
       return Right(queued);
     } on AppException catch (e) {
       if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        return Left(ServerFailure(e.message, e.statusCode));
+        return Left(ServerFailure(e.message, e.statusCode, e.codigo));
       }
       final queued = await queueOfflinePhoto();
       return Right(queued);

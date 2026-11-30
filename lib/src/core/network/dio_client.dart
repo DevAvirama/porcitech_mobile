@@ -173,8 +173,11 @@ class DioClient {
     final statusCode = error.response?.statusCode;
     final dynamic responseData = error.response?.data;
     String message = 'Ocurrió un error al comunicarse con el servidor.';
+    String? codigo;
 
     if (responseData is Map<String, dynamic>) {
+      // V9: `ErrorConCodigo` = {detail, codigo, motivo_rechazo?}.
+      codigo = (responseData['codigo'] ?? responseData['motivo_rechazo'])?.toString();
       if (responseData.containsKey('detail')) {
         final detail = responseData['detail'];
         if (detail is String) {
@@ -194,19 +197,15 @@ class DioClient {
     switch (statusCode) {
       case HttpStatus.badRequest:
       case HttpStatus.unprocessableEntity:
-        return BadRequestException(message, statusCode);
+        return BadRequestException(message, statusCode, codigo);
       case HttpStatus.unauthorized:
-        return UnauthorizedException(message, statusCode);
+        return UnauthorizedException(message, statusCode, codigo);
       case HttpStatus.forbidden:
-        return ForbiddenException(message, statusCode);
+        return ForbiddenException(message, statusCode, codigo);
       case HttpStatus.notFound:
-        return NotFoundException(message, statusCode);
-      case HttpStatus.internalServerError:
-      case HttpStatus.badGateway:
-      case HttpStatus.serviceUnavailable:
-        return ServerException(message, statusCode);
+        return NotFoundException(message, statusCode, codigo);
       default:
-        return ServerException(message, statusCode);
+        return ServerException(message, statusCode, codigo);
     }
   }
 }

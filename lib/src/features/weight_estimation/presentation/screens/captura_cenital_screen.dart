@@ -10,6 +10,7 @@ import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
 
 /// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
 /// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
@@ -648,7 +649,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          'Confianza: ${((result.confianzaIa ?? 0.92) * 100).toInt()}%',
+                          'Confianza: ${textoConfianza(result.confianzaIa)}',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -658,6 +659,39 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Calibración: ${etiquetaMetodoCalibracion(result.metodoCalibracion)}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.slateMuted,
+                    ),
+                  ),
+                  if (result.advertencia != null) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: AppColors.warningOrange,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            result.advertencia!,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.slateDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (result.largoCm != null || result.anchoCm != null) ...[
                     const SizedBox(height: 8),
                     Text(

@@ -28,6 +28,7 @@ abstract class WeightRemoteDataSource {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double tamanoMarcadorCm = 10.0,
   });
 }
 
@@ -108,6 +109,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double tamanoMarcadorCm = 10.0,
   }) async {
     try {
       final fileName = imagenCenital.path.split('/').last;
@@ -117,6 +119,8 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'persistir': persistir.toString(),
         'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
+        'marcador_requerido': 'true',
+        'tamano_marcador_cm': tamanoMarcadorCm.toString(),
         if (tiempoCaptura != null) 'tiempo_captura': instanteUtc(tiempoCaptura),
         'file': await MultipartFile.fromFile(
           imagenCenital.path,
@@ -148,13 +152,17 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
                   data['fecha']?.toString() ??
                   '') ??
               DateTime.now(),
-          confianzaIa: (data['confianza'] as num?)?.toDouble() ?? 0.94,
+          // V9: sin confianza del servidor no se inventa una (la UI muestra "—").
+          confianzaIa: (data['confianza'] as num?)?.toDouble(),
           areaCm2: (data['area_cm2'] as num?)?.toDouble(),
           largoCm: (data['largo_cm'] as num?)?.toDouble(),
           anchoCm: (data['ancho_cm'] as num?)?.toDouble(),
           imagenAnotadaBase64: data['imagen_anotada_base64'] as String?,
           anguloVista: data['angulo_vista'] as String?,
           persistido: data['persistido'] as bool? ?? false,
+          metodoCalibracion: data['metodo_calibracion']?.toString(),
+          advertencia: _textoONulo(data['advertencia']),
+          reintento: data['reintento'] as bool? ?? false,
         );
       }
       throw const ServerException('Respuesta inválida del servicio de estimación de peso.');
@@ -163,5 +171,10 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     } catch (e) {
       throw ServerException(e.toString());
     }
+  }
+
+  static String? _textoONulo(dynamic valor) {
+    final texto = valor?.toString().trim();
+    return texto == null || texto.isEmpty ? null : texto;
   }
 }
