@@ -99,7 +99,6 @@ class WeightNotifier extends Notifier<WeightState> {
     String? corralUuid,
     required File imageFile,
     bool persistir = true,
-    String anguloVista = 'auto',
     DateTime? tiempoCaptura,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
@@ -109,7 +108,6 @@ class WeightNotifier extends Notifier<WeightState> {
       corralUuid: corralUuid,
       imagenCenital: imageFile,
       persistir: persistir,
-      anguloVista: anguloVista,
       tiempoCaptura: tiempoCaptura,
     );
 

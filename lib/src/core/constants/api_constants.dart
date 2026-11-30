@@ -60,6 +60,10 @@ class ApiConstants {
   static const String camaraRtsp = '/pesajes/camara-rtsp';
   static const String capturarEnVivo = '/pesajes/capturar-en-vivo';
   static const String limitesPesaje = '/pesajes/limites';
+
+  /// V6: el peso por visión solo admite vista cenital (desde arriba); las
+  /// vistas lateral u oblicua las rechaza el servidor con 422 `vista_no_cenital`.
+  static const String anguloVistaCenital = 'cenital';
   static String pesajesPorAnimal(dynamic id) => '/pesajes/animal/$id';
   static String gmdPorCorral(dynamic id) => '/pesajes/corral/$id/gmd';
 

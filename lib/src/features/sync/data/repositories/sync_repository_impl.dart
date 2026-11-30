@@ -45,6 +45,29 @@ class SyncRepositoryImpl implements SyncRepository {
   static const String _legacyAnimal = '_local_animal_id';
   static const String _legacyCorral = '_local_corral_id';
 
+  /// Mensaje visible para una foto encolada antes de la V6 con vista lateral
+  /// u oblicua: no se reescribe como cenital, se informa al operario.
+  static const String mensajeVistaNoCenital =
+      'El servidor solo calcula el peso con fotos en vista cenital. Esta foto '
+      'se tomó en vista lateral u oblicua: repita la foto desde arriba, con el '
+      'cerdo completo y el lomo de frente a la cámara, y elimine este registro.';
+
+  /// Valores de `angulo_vista` que el servidor rechaza (`ALIAS_VISTA_NO_CENITAL`).
+  static const Set<String> _vistasNoCenitales = {
+    'lateral', 'perfil', 'side', 'oblicuo', '3/4', 'tres_cuartos', 'diagonal', 'libre',
+  };
+
+  /// `true` si el elemento es una foto de visión con vista no cenital.
+  static bool esFotoNoCenital(Map<String, dynamic> item) {
+    final payload = item['payload'];
+    if (payload is! Map) return false;
+    if (!(item['endpoint']?.toString() ?? '').contains('/pesajes/vision')) {
+      return false;
+    }
+    final vista = payload['angulo_vista']?.toString().trim().toLowerCase();
+    return vista != null && _vistasNoCenitales.contains(vista);
+  }
+
   static bool _esAlta(String endpoint, String alta) =>
       endpoint == alta || endpoint == '/api/v1$alta';
 
@@ -243,11 +266,14 @@ class SyncRepositoryImpl implements SyncRepository {
       }
       return true;
     } on BadRequestException catch (e) {
+      // V6: una foto lateral/oblicua encolada antes de la actualización se
+      // envía tal cual; el 422 `vista_no_cenital` la deja en error legible.
+      final noCenital = e.statusCode == 422 && esFotoNoCenital(item);
       if (itemId.isNotEmpty) {
         await cacheService.updateSyncItem(
           itemId,
-          status: 'conflicto',
-          errorMessage: e.message,
+          status: noCenital ? 'error' : 'conflicto',
+          errorMessage: noCenital ? mensajeVistaNoCenital : e.message,
           retryCount: retries + 1,
         );
       }

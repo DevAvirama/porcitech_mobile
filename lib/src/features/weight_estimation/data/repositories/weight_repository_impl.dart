@@ -114,7 +114,6 @@ class WeightRepositoryImpl implements WeightRepository {
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
-    String anguloVista = 'auto',
     DateTime? tiempoCaptura,
   }) async {
     // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
@@ -130,7 +129,7 @@ class WeightRepositoryImpl implements WeightRepository {
         if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,
         'corral_id': ?resolvedCorralUuid,
         'persistir': 'true',
-        'angulo_vista': anguloVista,
+        'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
         'tiempo_captura': instanteUtc(capturadaEn),
       };
@@ -139,7 +138,7 @@ class WeightRepositoryImpl implements WeightRepository {
         method: 'POST',
         payload: offlinePayload,
         filePath: imagenCenital.path,
-        description: 'Foto de pesaje porcino #${etiquetaCorta(porcinoId)} ($anguloVista)',
+        description: 'Foto cenital de pesaje porcino #${etiquetaCorta(porcinoId)}',
       );
       return IaWeightEstimationResult(
         porcinoId: porcinoId,
@@ -148,7 +147,7 @@ class WeightRepositoryImpl implements WeightRepository {
         metodo: 'cola_offline',
         fecha: DateTime.now(),
         confianzaIa: 0.0,
-        anguloVista: anguloVista,
+        anguloVista: ApiConstants.anguloVistaCenital,
         persistido: false,
       );
     }
@@ -165,7 +164,6 @@ class WeightRepositoryImpl implements WeightRepository {
         corralUuid: resolvedCorralUuid,
         imagenCenital: imagenCenital,
         persistir: persistir,
-        anguloVista: anguloVista,
         tiempoCaptura: capturadaEn,
       );
       return Right(result);

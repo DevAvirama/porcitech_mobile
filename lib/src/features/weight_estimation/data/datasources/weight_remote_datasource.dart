@@ -27,7 +27,6 @@ abstract class WeightRemoteDataSource {
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
-    String anguloVista = 'auto',
     DateTime? tiempoCaptura,
   });
 }
@@ -108,7 +107,6 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
-    String anguloVista = 'auto',
     DateTime? tiempoCaptura,
   }) async {
     try {
@@ -117,7 +115,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'id_cerdo': ?animalUuid,
         'corral_id': ?corralUuid,
         'persistir': persistir.toString(),
-        'angulo_vista': anguloVista,
+        'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
         if (tiempoCaptura != null) 'tiempo_captura': instanteUtc(tiempoCaptura),
         'file': await MultipartFile.fromFile(

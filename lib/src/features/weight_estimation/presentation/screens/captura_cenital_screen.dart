@@ -11,9 +11,9 @@ import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_en
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
 
-/// Pantalla integrada de cálculo de peso por fotografía en tiempo real (`captura_cenital_screen`).
-/// Abre la cámara directamente dentro de la aplicación y admite tomas desde cualquier ángulo
-/// (automático, superior, lateral u oblicuo 3/4).
+/// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
+/// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
+/// toma desde arriba, con el cerdo completo y el lomo de frente a la cámara.
 class CapturaCenitalScreen extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
   final void Function(double pesoEstimado) onPesoAplicado;
@@ -45,14 +45,6 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
 
   File? _capturedImage;
   IaWeightEstimationResult? _estimationResult;
-  String _selectedAngle = 'auto';
-
-  static const List<({String id, String label})> _angleOptions = [
-    (id: 'auto', label: 'Libre (Auto)'),
-    (id: 'lateral', label: 'Lateral'),
-    (id: 'oblicuo', label: '3/4 Oblicuo'),
-    (id: 'cenital', label: 'Superior'),
-  ];
 
   @override
   void initState() {
@@ -232,7 +224,6 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           corralUuid: widget.porcino.corralUuid,
           imageFile: imageFile,
           persistir: false,
-          anguloVista: _selectedAngle,
           tiempoCaptura: capturadaEn,
         );
 
@@ -314,15 +305,6 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     super.dispose();
   }
 
-  String _angleDisplayName(String? raw) {
-    return switch ((raw ?? _selectedAngle).toLowerCase()) {
-      'cenital' => 'Vista superior',
-      'lateral' => 'Vista lateral',
-      'oblicuo' => 'Vista 3/4 oblicua',
-      _ => 'Detección automática',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -372,95 +354,55 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
             child: _buildCameraOrPhotoLayer(),
           ),
 
-          // 2. Guías de encuadre universal (válidas para cualquier ángulo)
+          // 2. Guías de encuadre cenital
           if (_capturedImage == null &&
               _cameraController != null &&
               _cameraController!.value.isInitialized)
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  painter: _AnyAngleFramePainter(),
+                  painter: _CenitalFramePainter(),
                 ),
               ),
             ),
 
-          // 3. Selector rápido de ángulo + instrucción clara sin jerga técnica
+          // 3. Instrucción de captura cenital, sin jerga técnica
           Positioned(
             top: 12,
             left: 14,
             right: 14,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 9,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.senaGreen.withValues(alpha: 0.8),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.photo_camera_rounded,
+                    color: AppColors.senaGreen,
+                    size: 20,
                   ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.senaGreen.withValues(alpha: 0.8),
+                  SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.photo_camera_rounded,
-                        color: AppColors.senaGreen,
-                        size: 20,
-                      ),
-                      SizedBox(width: 9),
-                      Expanded(
-                        child: Text(
-                          'Enfoca al cerdo completo desde cualquier ángulo (superior, lateral o 3/4). Sin señal, la foto queda guardada para sincronizar.',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _angleOptions.map((opt) {
-                      final selected = _selectedAngle == opt.id;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            opt.label,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: selected ? Colors.white : Colors.white70,
-                            ),
-                          ),
-                          selected: selected,
-                          selectedColor: AppColors.senaGreen,
-                          backgroundColor: Colors.black.withValues(alpha: 0.65),
-                          side: BorderSide(
-                            color: selected
-                                ? AppColors.senaGreen
-                                : Colors.white24,
-                          ),
-                          showCheckmark: false,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: _isProcessing
-                              ? null
-                              : (_) => setState(() => _selectedAngle = opt.id),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
@@ -677,9 +619,9 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'PESO ESTIMADO • ${_angleDisplayName(result.anguloVista).toUpperCase()}',
-                              style: const TextStyle(
+                            const Text(
+                              'PESO ESTIMADO • VISTA CENITAL',
+                              style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
                                 color: AppColors.slateMuted,
@@ -807,8 +749,8 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
   }
 }
 
-/// Marco esquineras neutro válido para captura cenital, lateral o 3/4.
-class _AnyAngleFramePainter extends CustomPainter {
+/// Marco de esquinas para encuadrar al cerdo completo en vista cenital.
+class _CenitalFramePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
