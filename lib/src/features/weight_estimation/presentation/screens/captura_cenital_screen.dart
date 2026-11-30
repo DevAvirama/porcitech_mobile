@@ -11,6 +11,7 @@ import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_en
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
+import 'package:uuid/uuid.dart';
 
 /// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
 /// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
@@ -211,8 +212,15 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     }
   }
 
-  Future<void> _analyzeImageFile(File imageFile) async {
-    final capturadaEn = DateTime.now();
+  /// D1: la hora y el `id_local` se fijan al capturar; "Reintentar" tras un
+  /// tiempo de espera agotado reenvía la misma foto con los mismos valores.
+  Future<void> _analyzeImageFile(
+    File imageFile, {
+    DateTime? capturadaEnPrevia,
+    String? idLocalPrevio,
+  }) async {
+    final capturadaEn = capturadaEnPrevia ?? DateTime.now();
+    final idLocal = idLocalPrevio ?? const Uuid().v4();
     setState(() {
       _capturedImage = imageFile;
       _isProcessing = true;
@@ -226,18 +234,34 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           imageFile: imageFile,
           persistir: false,
           tiempoCaptura: capturadaEn,
+          idLocal: idLocal,
         );
 
     if (!mounted) return;
 
     if (result == null) {
-      final errMsg = ref.read(weightNotifierProvider).errorMessage ??
+      final state = ref.read(weightNotifierProvider);
+      final errMsg = state.errorMessage ??
           'No se pudo detectar el ejemplar en la fotografía. Intente nuevamente.';
+      final sinRespuesta = state.idLocalPendiente == idLocal;
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(errMsg),
-          backgroundColor: AppColors.alertRedDark,
+          backgroundColor:
+              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
+          duration: Duration(seconds: sinRespuesta ? 12 : 5),
+          action: sinRespuesta
+              ? SnackBarAction(
+                  label: 'Reintentar',
+                  textColor: Colors.white,
+                  onPressed: () => _analyzeImageFile(
+                    imageFile,
+                    capturadaEnPrevia: capturadaEn,
+                    idLocalPrevio: idLocal,
+                  ),
+                )
+              : null,
         ),
       );
       return;

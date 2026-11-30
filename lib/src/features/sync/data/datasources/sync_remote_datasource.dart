@@ -94,6 +94,9 @@ class SyncRemoteDataSourceImpl implements SyncRemoteDataSource {
       final response = await _client.postMultipart(
         endpoint,
         formData: FormData.fromMap(formMap),
+        timeout: endpoint.contains(ApiConstants.iaEstimarPeso)
+            ? ApiConstants.visionTimeout
+            : null,
       );
       return response.data;
     }

@@ -19,6 +19,7 @@ abstract class WeightRemoteDataSource {
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   });
 
   Future<IaWeightEstimationResult> estimarPesoPorIa({
@@ -29,6 +30,7 @@ abstract class WeightRemoteDataSource {
     bool persistir = true,
     DateTime? tiempoCaptura,
     double tamanoMarcadorCm = 10.0,
+    String? idLocal,
   });
 }
 
@@ -62,6 +64,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   }) async {
     try {
       final payload = <String, dynamic>{
@@ -72,6 +75,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'tiempo': instanteUtc(fecha),
         if (observaciones != null && observaciones.trim().isNotEmpty)
           'observaciones': observaciones.trim(),
+        'id_local': ?idLocal,
       };
 
       final response = await _client.post(
@@ -110,6 +114,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
     bool persistir = true,
     DateTime? tiempoCaptura,
     double tamanoMarcadorCm = 10.0,
+    String? idLocal,
   }) async {
     try {
       final fileName = imagenCenital.path.split('/').last;
@@ -122,6 +127,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
         'marcador_requerido': 'true',
         'tamano_marcador_cm': tamanoMarcadorCm.toString(),
         if (tiempoCaptura != null) 'tiempo_captura': instanteUtc(tiempoCaptura),
+        'id_local': ?idLocal,
         'file': await MultipartFile.fromFile(
           imagenCenital.path,
           filename: fileName,
@@ -131,6 +137,7 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
       final response = await _client.postMultipart(
         ApiConstants.iaEstimarPeso,
         formData: formData,
+        timeout: ApiConstants.visionTimeout,
       );
 
       final data = response.data;

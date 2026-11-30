@@ -19,6 +19,7 @@ abstract class WeightRepository {
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   });
 
   Future<Either<Failure, IaWeightEstimationResult>> estimarPesoPorIa({
@@ -28,5 +29,6 @@ abstract class WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    String? idLocal,
   });
 }

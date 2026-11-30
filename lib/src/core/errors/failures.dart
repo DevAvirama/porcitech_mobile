@@ -40,6 +40,17 @@ class ServerFailure extends Failure {
   const ServerFailure([super.message = 'Error interno en el servidor de PorciTech.', super.statusCode = 500, super.codigo]);
 }
 
+/// D1: el servidor no respondió a tiempo y el resultado es desconocido. La UI
+/// ofrece "Reintentar" con el mismo [idLocal] (idempotente en el backend).
+class RespuestaPendienteFailure extends Failure {
+  final String idLocal;
+
+  const RespuestaPendienteFailure(super.message, this.idLocal);
+
+  @override
+  List<Object?> get props => [...super.props, idLocal];
+}
+
 /// Fallo por falta de conectividad a Internet o red en galpón.
 class NetworkFailure extends Failure {
   const NetworkFailure([super.message = 'Sin conexión a la red de granja. Operando en modo local.']);

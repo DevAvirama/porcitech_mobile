@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:fpdart/fpdart.dart';
+import 'package:uuid/uuid.dart';
 import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/errors/exceptions.dart';
 import 'package:porcitech_mobile/src/core/errors/failures.dart';
@@ -45,7 +46,10 @@ class WeightRepositoryImpl implements WeightRepository {
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   }) async {
+    // D1: un solo `id_local` por pesaje confirmado, igual en línea y en cola.
+    final idLocalEvento = idLocal ?? const Uuid().v4();
     final record = WeightRecordEntity(
       porcinoId: porcinoId,
       peso: peso,
@@ -68,6 +72,7 @@ class WeightRepositoryImpl implements WeightRepository {
       'tiempo': instanteUtc(fecha),
       if (observaciones != null && observaciones.trim().isNotEmpty)
         'observaciones': observaciones.trim(),
+      'id_local': idLocalEvento,
     };
 
     if (cacheService.isOfflineModeEnabled() || resolvedAnimalUuid == null) {
@@ -89,8 +94,12 @@ class WeightRepositoryImpl implements WeightRepository {
         fecha: fecha,
         tipo: tipo,
         observaciones: observaciones,
+        idLocal: idLocalEvento,
       );
       return Right(remote);
+    } on ResponseTimeoutException catch (e) {
+      // D1: resultado desconocido; no se encola, se reintenta con el mismo id.
+      return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
     } on AppException catch (e) {
       if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
         return Left(ServerFailure(e.message, e.statusCode, e.codigo));
@@ -115,7 +124,9 @@ class WeightRepositoryImpl implements WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    String? idLocal,
   }) async {
+    final idLocalEvento = idLocal ?? const Uuid().v4();
     // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
     final capturadaEn = tiempoCaptura ?? DateTime.now();
     final tamanoMarcadorCm = cacheService.getTamanoMarcadorCm();
@@ -129,12 +140,14 @@ class WeightRepositoryImpl implements WeightRepository {
         'id_cerdo': ?resolvedAnimalUuid,
         if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,
         'corral_id': ?resolvedCorralUuid,
-        'persistir': 'true',
+        // D1: se respeta `persistir` del llamador (no se fuerza a true).
+        'persistir': persistir.toString(),
         'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
         'marcador_requerido': 'true',
         'tamano_marcador_cm': tamanoMarcadorCm.toString(),
         'tiempo_captura': instanteUtc(capturadaEn),
+        'id_local': idLocalEvento,
       };
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.iaEstimarPeso,
@@ -168,8 +181,11 @@ class WeightRepositoryImpl implements WeightRepository {
         persistir: persistir,
         tiempoCaptura: capturadaEn,
         tamanoMarcadorCm: tamanoMarcadorCm,
+        idLocal: idLocalEvento,
       );
       return Right(result);
+    } on ResponseTimeoutException catch (e) {
+      return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
     } on NoInternetException {
       final queued = await queueOfflinePhoto();
       return Right(queued);

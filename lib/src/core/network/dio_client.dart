@@ -91,6 +91,7 @@ class DioClient {
     required FormData formData,
     ProgressCallback? onSendProgress,
     CancelToken? cancelToken,
+    Duration? timeout,
   }) async {
     await _checkNetwork();
     try {
@@ -99,6 +100,8 @@ class DioClient {
         data: formData,
         options: Options(
           contentType: 'multipart/form-data',
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
         ),
         onSendProgress: onSendProgress,
         cancelToken: cancelToken,
@@ -163,11 +166,20 @@ class DioClient {
   }
 
   AppException _handleDioError(DioException error) {
+    // D1: la petición llegó completa y no hubo respuesta a tiempo. El servidor
+    // pudo registrarla: no es "sin red" y no se encola automáticamente.
+    if (error.type == DioExceptionType.receiveTimeout) {
+      return const ResponseTimeoutException();
+    }
+    // No se pudo conectar o no se terminó de enviar el cuerpo: el servidor no
+    // recibió la petición completa, así que se puede encolar sin riesgo.
     if (error.type == DioExceptionType.connectionTimeout ||
-        error.type == DioExceptionType.receiveTimeout ||
         error.type == DioExceptionType.sendTimeout ||
-        error.type == DioExceptionType.connectionError) {
-      return const NoInternetException('Tiempo de espera agotado. Verifique la antena o router en el galpón.');
+        error.type == DioExceptionType.connectionError ||
+        (error.type == DioExceptionType.unknown && error.error is SocketException)) {
+      return const NoInternetException(
+        'No se pudo conectar con el servidor. Verifique la antena o router en el galpón.',
+      );
     }
 
     final statusCode = error.response?.statusCode;

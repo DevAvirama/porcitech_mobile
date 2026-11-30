@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
+import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/repositories/weight_repository_impl.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
@@ -31,12 +32,17 @@ class WeightState {
   final String? errorMessage;
   final bool isSuccess;
 
+  /// D1: `id_local` del último envío sin respuesta a tiempo; la UI ofrece
+  /// "Reintentar" con este mismo valor. Se limpia en cada operación.
+  final String? idLocalPendiente;
+
   const WeightState({
     this.isLoading = false,
     this.lastRecord,
     this.iaResult,
     this.errorMessage,
     this.isSuccess = false,
+    this.idLocalPendiente,
   });
 
   WeightState copyWith({
@@ -45,6 +51,7 @@ class WeightState {
     IaWeightEstimationResult? iaResult,
     String? errorMessage,
     bool? isSuccess,
+    String? idLocalPendiente,
   }) {
     return WeightState(
       isLoading: isLoading ?? this.isLoading,
@@ -52,6 +59,7 @@ class WeightState {
       iaResult: iaResult ?? this.iaResult,
       errorMessage: errorMessage,
       isSuccess: isSuccess ?? this.isSuccess,
+      idLocalPendiente: idLocalPendiente,
     );
   }
 }
@@ -70,6 +78,7 @@ class WeightNotifier extends Notifier<WeightState> {
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null, isSuccess: false);
     final result = await _repository.registrarPesaje(
@@ -80,11 +89,17 @@ class WeightNotifier extends Notifier<WeightState> {
       fecha: fecha,
       tipo: tipo,
       observaciones: observaciones,
+      idLocal: idLocal,
     );
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: mensajeParaFallo(failure));
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: mensajeParaFallo(failure),
+          idLocalPendiente:
+              failure is RespuestaPendienteFailure ? failure.idLocal : null,
+        );
         return false;
       },
       (record) {
@@ -101,6 +116,7 @@ class WeightNotifier extends Notifier<WeightState> {
     required File imageFile,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    String? idLocal,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     final result = await _repository.estimarPesoPorIa(
@@ -110,11 +126,17 @@ class WeightNotifier extends Notifier<WeightState> {
       imagenCenital: imageFile,
       persistir: persistir,
       tiempoCaptura: tiempoCaptura,
+      idLocal: idLocal,
     );
 
     return result.fold(
       (failure) {
-        state = state.copyWith(isLoading: false, errorMessage: mensajeParaFallo(failure));
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: mensajeParaFallo(failure),
+          idLocalPendiente:
+              failure is RespuestaPendienteFailure ? failure.idLocal : null,
+        );
         return null;
       },
       (res) {

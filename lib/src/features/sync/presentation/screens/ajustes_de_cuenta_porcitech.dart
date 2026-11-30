@@ -613,6 +613,12 @@ class _AjustesDeCuentaPorcitechState
         statusIcon = Icons.schedule_rounded;
         statusLabel = 'PENDIENTE';
         break;
+      case SyncItemStatus.descartado:
+        statusColor = AppColors.slateMuted;
+        statusBg = const Color(0xFFF1F5F9);
+        statusIcon = Icons.block_rounded;
+        statusLabel = 'DESCARTADO';
+        break;
     }
 
     final shortUuid = item.idLocal.length >= 8 ? item.idLocal.substring(0, 8) : item.idLocal;
@@ -691,21 +697,25 @@ class _AjustesDeCuentaPorcitechState
             ),
           ],
           if (item.status == SyncItemStatus.error ||
-              item.status == SyncItemStatus.conflicto) ...[
+              item.status == SyncItemStatus.conflicto ||
+              item.status == SyncItemStatus.descartado) ...[
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                TextButton.icon(
-                  onPressed: isSyncing
-                      ? null
-                      : () {
-                          ref.read(syncNotifierProvider.notifier).retryItem(item.id);
-                        },
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Reintentar', style: TextStyle(fontSize: 12)),
-                ),
-                const SizedBox(width: 6),
+                // D1: un pesaje anulado en el servidor no se reintenta.
+                if (item.status != SyncItemStatus.descartado) ...[
+                  TextButton.icon(
+                    onPressed: isSyncing
+                        ? null
+                        : () {
+                            ref.read(syncNotifierProvider.notifier).retryItem(item.id);
+                          },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Reintentar', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 TextButton.icon(
                   onPressed: isSyncing
                       ? null

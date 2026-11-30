@@ -68,6 +68,14 @@ class SyncRepositoryImpl implements SyncRepository {
     return vista != null && _vistasNoCenitales.contains(vista);
   }
 
+  /// D1: el servidor ya tenía ese `id_local` y devolvió el registro previo.
+  static const String mensajeYaRegistrado =
+      'Ya estaba registrado en el servidor (reenvío reconocido, sin duplicar).';
+
+  /// D1: `404 pesaje_anulado`; el elemento queda `descartado`.
+  static const String mensajePesajeAnulado =
+      'Este pesaje fue anulado en el servidor y no se vuelve a enviar.';
+
   static bool _esAlta(String endpoint, String alta) =>
       endpoint == alta || endpoint == '/api/v1$alta';
 
@@ -257,11 +265,13 @@ class SyncRepositoryImpl implements SyncRepository {
     try {
       final respData = await remoteDataSource.sendSingleItem(item);
       await _captureCreatedUuids(item, respData);
+      final yaRegistrado = respData is Map && respData['reintento'] == true;
       if (itemId.isNotEmpty) {
         await cacheService.updateSyncItem(
           itemId,
           status: 'enviado',
-          clearError: true,
+          clearError: !yaRegistrado,
+          errorMessage: yaRegistrado ? mensajeYaRegistrado : null,
         );
       }
       return true;
@@ -289,6 +299,16 @@ class SyncRepositoryImpl implements SyncRepository {
       }
       return false;
     } on NotFoundException catch (e) {
+      if (e.codigo == 'pesaje_anulado') {
+        if (itemId.isNotEmpty) {
+          await cacheService.updateSyncItem(
+            itemId,
+            status: 'descartado',
+            errorMessage: mensajePesajeAnulado,
+          );
+        }
+        return false;
+      }
       if (itemId.isNotEmpty) {
         await cacheService.updateSyncItem(
           itemId,
@@ -324,9 +344,8 @@ class SyncRepositoryImpl implements SyncRepository {
   @override
   Future<Either<Failure, int>> syncOfflineQueue() async {
     final items = cacheService.getOfflineQueue();
-    final pendingFifo = items
-        .where((item) => (item['status']?.toString() ?? 'pendiente') != 'enviado')
-        .toList();
+    final pendingFifo =
+        items.where((item) => !LocalCacheService.estaCerrado(item)).toList();
     if (pendingFifo.isEmpty) return const Right(0);
 
     int totalProcessed = 0;
@@ -361,6 +380,9 @@ class SyncRepositoryImpl implements SyncRepository {
         );
     if (match == null) {
       return const Left(NotFoundFailure('El evento ya no está en la cola local.'));
+    }
+    if (match['status']?.toString() == 'descartado') {
+      return const Left(ValidationFailure(mensajePesajeAnulado));
     }
     final resolved = _resolvePendingRefs(match);
     if (resolved.error != null) {

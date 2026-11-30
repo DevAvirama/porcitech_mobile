@@ -34,6 +34,10 @@ class ApiConstants {
   static const Duration receiveTimeout = Duration(seconds: 20);
   static const Duration sendTimeout = Duration(seconds: 20);
 
+  /// D1: `/pesajes/vision` sube una foto y ejecuta el modelo; 60 s de envío y
+  /// de respuesta (el resto de endpoints conserva los 20 s).
+  static const Duration visionTimeout = Duration(seconds: 60);
+
   // --- Estado del Sistema ---
   static const String systemStatus = '/status';
 

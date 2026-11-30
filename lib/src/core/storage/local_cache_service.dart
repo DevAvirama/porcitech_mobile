@@ -103,10 +103,15 @@ class LocalCacheService {
     }
   }
 
+  /// Estados que ya no se envían: `enviado` y `descartado` (D1: pesaje anulado
+  /// en el servidor; queda visible en la cola pero sin reintentos).
+  static const Set<String> estadosCerrados = {'enviado', 'descartado'};
+
+  static bool estaCerrado(Map<String, dynamic> item) =>
+      estadosCerrados.contains(item['status']?.toString() ?? 'pendiente');
+
   int getPendingSyncCount() {
-    return getOfflineQueue()
-        .where((item) => (item['status']?.toString() ?? 'pendiente') != 'enviado')
-        .length;
+    return getOfflineQueue().where((item) => !estaCerrado(item)).length;
   }
 
   Future<String> enqueueSyncItem({
@@ -120,11 +125,13 @@ class LocalCacheService {
       final queue = getOfflineQueue();
       final eventUuid = _uuid.v4();
       final enrichedPayload = Map<String, dynamic>.from(payload);
+      // D1: se respeta el `id_local` fijado al capturar (mismo valor que en el
+      // intento en línea), para que el servidor reconozca un reenvío.
       enrichedPayload.putIfAbsent('id_local', () => eventUuid);
 
       final item = <String, dynamic>{
         'id': eventUuid,
-        'idLocal': eventUuid,
+        'idLocal': enrichedPayload['id_local'].toString(),
         'endpoint': endpoint,
         'method': method,
         'payload': enrichedPayload,
@@ -241,9 +248,7 @@ class LocalCacheService {
   /// `_local_*_ref` es [ref].
   bool _altaPendienteEnCola(String endpointAlta, String refKey, String ref) {
     return getOfflineQueue().any((item) {
-      if ((item['status']?.toString() ?? 'pendiente') == 'enviado') {
-        return false;
-      }
+      if (estaCerrado(item)) return false;
       if (item['endpoint']?.toString() != endpointAlta) return false;
       final p = item['payload'];
       return p is Map && p[refKey]?.toString() == ref;

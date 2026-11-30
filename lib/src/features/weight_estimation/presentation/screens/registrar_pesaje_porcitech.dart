@@ -9,6 +9,7 @@ import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
+import 'package:uuid/uuid.dart';
 
 /// Pantalla: Registro de Pesaje Rápido (`registrar_pesaje_porcitech`).
 /// Teclado numérico gigante para guantes, selector dinámico de ejemplar,
@@ -124,26 +125,63 @@ class _RegistrarPesajePorcitechState
       return;
     }
 
+    // D1: el `id_local` y la hora se fijan al confirmar; "Reintentar" los reusa.
+    await _enviarPesaje(
+      peso: pesoFinal,
+      fecha: DateTime.now(),
+      idLocal: const Uuid().v4(),
+    );
+  }
+
+  Future<void> _enviarPesaje({
+    required double peso,
+    required DateTime fecha,
+    required String idLocal,
+  }) async {
     final success = await ref.read(weightNotifierProvider.notifier).registrarPesaje(
           porcinoId: _porcino.id,
           animalUuid: _porcino.uuid,
           corralUuid: _porcino.corralUuid,
-          peso: pesoFinal,
-          fecha: DateTime.now(),
+          peso: peso,
+          fecha: fecha,
           tipo: 'manual',
+          idLocal: idLocal,
         );
 
-    if (success && mounted) {
+    if (!mounted) return;
+    if (!success) {
+      final state = ref.read(weightNotifierProvider);
+      final sinRespuesta = state.idLocalPendiente == idLocal;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Pesaje de ${pesoFinal.toStringAsFixed(1)} kg guardado para ${_porcino.codigo}',
+            state.errorMessage ?? 'No se pudo guardar el pesaje. Intente nuevamente.',
           ),
-          backgroundColor: AppColors.senaGreen,
+          backgroundColor:
+              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
+          duration: Duration(seconds: sinRespuesta ? 12 : 5),
+          action: sinRespuesta
+              ? SnackBarAction(
+                  label: 'Reintentar',
+                  textColor: Colors.white,
+                  onPressed: () =>
+                      _enviarPesaje(peso: peso, fecha: fecha, idLocal: idLocal),
+                )
+              : null,
         ),
       );
-      widget.onPesajeGuardado();
+      return;
     }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Pesaje de ${peso.toStringAsFixed(1)} kg guardado para ${_porcino.codigo}',
+        ),
+        backgroundColor: AppColors.senaGreen,
+      ),
+    );
+    widget.onPesajeGuardado();
   }
 
   @override

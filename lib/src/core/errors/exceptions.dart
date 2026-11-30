@@ -38,7 +38,17 @@ class ServerException extends AppException {
   const ServerException([super.message = 'Error en el servidor de PorciTech.', super.statusCode = 500, super.codigo]);
 }
 
-/// Ausencia de red física o timeout de conexión en corral.
+/// D1: la petición salió completa pero el servidor no respondió a tiempo. El
+/// registro pudo quedar guardado: no se encola; se reintenta con el mismo
+/// `id_local` (el servidor responde `reintento: true` si ya lo tenía).
+class ResponseTimeoutException extends AppException {
+  const ResponseTimeoutException([
+    super.message = 'El servidor no respondió a tiempo. Es posible que el registro '
+        'sí se haya guardado: use Reintentar, no se duplica.',
+  ]);
+}
+
+/// Sin red o no se pudo conectar ni enviar la petición: nada llegó al servidor.
 class NoInternetException extends AppException {
   const NoInternetException([super.message = 'Sin conexión a internet.']);
 }
