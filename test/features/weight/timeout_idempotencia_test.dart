@@ -141,17 +141,31 @@ void main() {
       expect(cache.getOfflineQueue(), isEmpty);
     });
 
-    test('sin conexión: se encola respetando persistir y el id_local', () async {
+    test('sin conexión: una foto que se guarda se encola con el mismo id_local', () async {
       await repoCon(fallaCon(DioExceptionType.connectionError)).estimarPesoPorIa(
         porcinoId: animal,
         animalUuid: animal,
         imagenCenital: foto,
-        persistir: false,
+        persistir: true,
         idLocal: idLocal,
       );
       final payload = cache.getOfflineQueue().single['payload'] as Map;
-      expect(payload['persistir'], 'false');
+      expect(payload['persistir'], 'true');
       expect(payload['id_local'], idLocal);
+    });
+
+    test('la cola envía persistir tal como se encoló (no lo fuerza a true)', () async {
+      await cache.enqueueSyncItem(
+        endpoint: ApiConstants.iaEstimarPeso,
+        method: 'POST',
+        payload: {'id_cerdo': animal, 'persistir': 'false', 'id_local': idLocal},
+        filePath: foto.path,
+        description: 'Foto encolada antes de la Ola 4',
+      );
+      final remoto = _RemotoSync();
+      await SyncRepositoryImpl(remoteDataSource: remoto, cacheService: cache)
+          .syncOfflineQueue();
+      expect((remoto.enviados.single['payload'] as Map)['persistir'], 'false');
     });
   });
 

@@ -269,24 +269,16 @@ class _MainDashboardFlowState extends ConsumerState<MainDashboardFlow> {
     );
   }
 
-  void _openPesajeScreen(PorcinoEntity? porcino, {double? initialWeight}) {
+  void _openPesajeScreen(PorcinoEntity? porcino) {
     final target = porcino ?? _fallbackPorcino();
     if (target == null) return;
     _navigateTo(
       RegistrarPesajePorcitech(
         porcino: target,
-        initialWeight: initialWeight,
-        onOpenCapturaIa: () {
-          _navigateTo(
-            CapturaCenitalScreen(
-              porcino: target,
-              onPesoAplicado: (pesoEstimado) {
-                ref.read(animalsNotifierProvider.notifier).fetchPorcinos();
-                Navigator.of(context).pop();
-                _openPesajeScreen(target, initialWeight: pesoEstimado);
-              },
-            ),
-          );
+        // D3: la foto es una referencia; al volver, el operario sigue en el
+        // mismo formulario y digita el peso de la báscula.
+        onOpenCapturaIa: (seleccionado) {
+          _navigateTo(CapturaCenitalScreen(porcino: seleccionado));
         },
         onPesajeGuardado: () {
           ref.read(animalsNotifierProvider.notifier).fetchPorcinos();

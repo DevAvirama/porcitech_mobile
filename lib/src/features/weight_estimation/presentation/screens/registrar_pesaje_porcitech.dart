@@ -14,16 +14,20 @@ import 'package:uuid/uuid.dart';
 /// Pantalla: Registro de Pesaje Rápido (`registrar_pesaje_porcitech`).
 /// Teclado numérico gigante para guantes, selector dinámico de ejemplar,
 /// cálculo automático de GDP y sincronización con `/pesajes/manual`.
+///
+/// D3 / V11 (modo recolección): el peso que se guarda es siempre el de la
+/// báscula que digita el operario; la foto IA es una referencia opcional y su
+/// estimación nunca se precarga en este formulario.
 class RegistrarPesajePorcitech extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
-  final double? initialWeight;
-  final VoidCallback onOpenCapturaIa;
+
+  /// Abre la foto de referencia del ejemplar seleccionado en ese momento.
+  final void Function(PorcinoEntity porcino) onOpenCapturaIa;
   final VoidCallback onPesajeGuardado;
 
   const RegistrarPesajePorcitech({
     super.key,
     required this.porcino,
-    this.initialWeight,
     required this.onOpenCapturaIa,
     required this.onPesajeGuardado,
   });
@@ -44,9 +48,7 @@ class _RegistrarPesajePorcitechState
   void initState() {
     super.initState();
     _porcino = widget.porcino;
-    _inputWeight = widget.initialWeight != null
-        ? widget.initialWeight!.toStringAsFixed(1)
-        : '0';
+    _inputWeight = '0';
     _pesoAnterior = _porcino.pesoActual;
     _fechaAnterior = DateTime.now().subtract(const Duration(days: 7));
   }
@@ -55,7 +57,7 @@ class _RegistrarPesajePorcitechState
     final picked = await PorcinoPickerSheet.show(
       context,
       title: 'Seleccionar Porcino para Pesaje',
-      subtitle: 'Elija el ejemplar a pesar en báscula o cámara cenital IA',
+      subtitle: 'Elija el ejemplar a pesar en la báscula',
     );
     if (picked != null && mounted) {
       setState(() {
@@ -218,8 +220,8 @@ class _RegistrarPesajePorcitechState
           ),
           IconButton(
             icon: const Icon(Icons.camera_alt_outlined, color: AppColors.senaGreen),
-            tooltip: 'Estimar con Cámara IA',
-            onPressed: widget.onOpenCapturaIa,
+            tooltip: 'Foto de referencia (IA)',
+            onPressed: () => widget.onOpenCapturaIa(_porcino),
           ),
         ],
       ),
@@ -352,14 +354,18 @@ class _RegistrarPesajePorcitechState
                           color: AppColors.primaryDark,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          _currentParsedWeight > 0
-                              ? 'GDP estimada: ${gdp >= 0 ? "+" : ""}${gdp.toInt()} g/día • $clasificacion'
-                              : 'Digite el peso en kg o use la cámara cenital IA',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primaryDark,
+                        // Flexible: en pantallas angostas el texto se parte en
+                        // dos líneas en vez de desbordar la fila.
+                        Flexible(
+                          child: Text(
+                            _currentParsedWeight > 0
+                                ? 'GDP estimada: ${gdp >= 0 ? "+" : ""}${gdp.toInt()} g/día • $clasificacion'
+                                : 'Digite en kg el peso que marca la báscula',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryDark,
+                            ),
                           ),
                         ),
                       ],
@@ -391,10 +397,10 @@ class _RegistrarPesajePorcitechState
             OutlinedButton.icon(
               icon: const Icon(Icons.center_focus_strong_rounded, color: AppColors.senaBlue),
               label: const Text(
-                'Estimar Peso con Cámara Cenital (Visión IA)',
+                'Tomar Foto de Referencia (Visión IA)',
                 style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.senaBlue),
               ),
-              onPressed: widget.onOpenCapturaIa,
+              onPressed: () => widget.onOpenCapturaIa(_porcino),
             ),
           ],
         ),

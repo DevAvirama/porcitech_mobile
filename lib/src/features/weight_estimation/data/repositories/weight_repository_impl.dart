@@ -13,6 +13,12 @@ import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositor
 import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class WeightRepositoryImpl implements WeightRepository {
+  /// D3: una foto con `persistir=false` solo da una estimación de referencia;
+  /// el servidor no guarda nada, así que no tiene sentido encolarla.
+  static const String mensajeReferenciaSinRed =
+      'Sin conexión: la estimación por foto es solo de referencia y necesita '
+      'red. Registre el peso de la báscula: ese sí se guarda sin conexión.';
+
   final WeightRemoteDataSource remoteDataSource;
   final LocalCacheService cacheService;
 
@@ -167,7 +173,11 @@ class WeightRepositoryImpl implements WeightRepository {
       );
     }
 
-    if (cacheService.isOfflineModeEnabled() || resolvedAnimalUuid == null) {
+    if (!persistir) {
+      if (cacheService.isOfflineModeEnabled()) {
+        return const Left(NetworkFailure(mensajeReferenciaSinRed));
+      }
+    } else if (cacheService.isOfflineModeEnabled() || resolvedAnimalUuid == null) {
       final queued = await queueOfflinePhoto();
       return Right(queued);
     }
@@ -187,10 +197,12 @@ class WeightRepositoryImpl implements WeightRepository {
     } on ResponseTimeoutException catch (e) {
       return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
     } on NoInternetException {
+      if (!persistir) return const Left(NetworkFailure(mensajeReferenciaSinRed));
       final queued = await queueOfflinePhoto();
       return Right(queued);
     } on AppException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
+      if (!persistir ||
+          (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500)) {
         return Left(ServerFailure(e.message, e.statusCode, e.codigo));
       }
       final queued = await queueOfflinePhoto();

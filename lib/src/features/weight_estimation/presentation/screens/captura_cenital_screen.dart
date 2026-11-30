@@ -8,6 +8,7 @@ import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/utils/camera_permission_helper.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
@@ -16,14 +17,16 @@ import 'package:uuid/uuid.dart';
 /// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
 /// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
 /// toma desde arriba, con el cerdo completo y el lomo de frente a la cámara.
+///
+/// D3 / V11: en modo recolección ([ConfigPesaje.modoRecoleccion]) la foto va a
+/// `/vision` con `persistir=false` y el resultado es solo una referencia: la
+/// pantalla no devuelve ningún peso al registro, que se hace con la báscula.
 class CapturaCenitalScreen extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
-  final void Function(double pesoEstimado) onPesoAplicado;
 
   const CapturaCenitalScreen({
     super.key,
     required this.porcino,
-    required this.onPesoAplicado,
   });
 
   @override
@@ -232,7 +235,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           animalUuid: widget.porcino.uuid,
           corralUuid: widget.porcino.corralUuid,
           imageFile: imageFile,
-          persistir: false,
+          persistir: ConfigPesaje.pesajeIaPersistir,
           tiempoCaptura: capturadaEn,
           idLocal: idLocal,
         );
@@ -343,7 +346,11 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           fontSize: 17,
           fontWeight: FontWeight.w700,
         ),
-        title: Text('Pesaje por Cámara • ${widget.porcino.codigo}'),
+        title: Text(
+          ConfigPesaje.modoRecoleccion
+              ? 'Foto de referencia • ${widget.porcino.codigo}'
+              : 'Pesaje por Cámara • ${widget.porcino.codigo}',
+        ),
         actions: [
           if (_capturedImage == null &&
               _cameraController != null &&
@@ -408,18 +415,20 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                   color: AppColors.senaGreen.withValues(alpha: 0.8),
                 ),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.photo_camera_rounded,
                     color: AppColors.senaGreen,
                     size: 20,
                   ),
-                  SizedBox(width: 9),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
-                      style: TextStyle(
+                      ConfigPesaje.modoRecoleccion
+                          ? 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. La estimación es solo de referencia: el peso que se guarda es el de la báscula.'
+                          : 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
+                      style: const TextStyle(
                         color: Colors.white,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w500,
@@ -644,9 +653,13 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'PESO ESTIMADO • VISTA CENITAL',
-                              style: TextStyle(
+                            Text(
+                              ConfigPesaje.modoRecoleccion
+                                  ? 'REFERENCIA IA • NO SE GUARDA'
+                                  : result.persistido
+                                      ? 'PESO IA REGISTRADO • VISTA CENITAL'
+                                      : 'PESO ESTIMADO • VISTA CENITAL',
+                              style: const TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
                                 color: AppColors.slateMuted,
@@ -727,12 +740,23 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                       ),
                     ),
                   ],
+                  if (ConfigPesaje.modoRecoleccion) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Este valor no se copia al registro: digite el peso que marca la báscula.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.slateDark,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
+                  // D3: ningún peso calculado por IA llega a `/pesajes/manual`.
                   TactileButton(
-                    text: 'Aplicar Peso Estimado al Registro',
-                    icon: Icons.check_rounded,
-                    onPressed: () =>
-                        widget.onPesoAplicado(result.pesoEstimado),
+                    text: 'Volver al Pesaje de Báscula',
+                    icon: Icons.scale_rounded,
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
