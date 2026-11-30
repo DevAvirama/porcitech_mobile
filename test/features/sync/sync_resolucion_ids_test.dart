@@ -1,9 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
+import 'package:porcitech_mobile/src/features/animals/data/datasources/animals_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/animals/data/models/porcino_model.dart';
+import 'package:porcitech_mobile/src/features/animals/data/repositories/animals_repository_impl.dart';
+import 'package:porcitech_mobile/src/features/feeding/data/datasources/feeding_remote_datasource.dart';
+import 'package:porcitech_mobile/src/features/feeding/data/repositories/feeding_repository_impl.dart';
 import 'package:porcitech_mobile/src/features/sync/data/datasources/sync_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/sync/data/repositories/sync_repository_impl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/dio_falso.dart';
 
 /// Remoto falso: responde con un UUID del servidor en cada alta y guarda lo
 /// que recibe.
@@ -32,6 +38,7 @@ class _RemotoFalso implements SyncRemoteDataSource {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const uuidAnimalServidor = '9b2e4c10-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const refAnimalLocal = '11111111-2222-4333-8444-555555555555';
 
@@ -101,6 +108,73 @@ void main() {
       cache.getOfflineQueue().map((i) => i['status']),
       everyElement('enviado'),
     );
+  });
+
+  test('alta offline de corral y ración se envían en orden con UUID real',
+      () async {
+    const uuidServidor = 'abbb0000-1111-4222-8333-444444444444';
+    final adaptador = AdaptadorFalso((peticion) async {
+      if (peticion.path == '/corrales') {
+        return respuestaJson(201, {'id': uuidServidor});
+      }
+      expect(peticion.path, '/alimentacion/raciones');
+      final body = peticion.data as Map<String, dynamic>;
+      expect(body['corral_id'], uuidServidor);
+      expect(body['cantidad_kg'], 3.5);
+      expect(body.keys.any((key) => key.startsWith('_local_')), isFalse);
+      return respuestaJson(201, {'ok': true});
+    });
+    final cliente = clienteFalso(adaptador);
+    final animales = AnimalsRepositoryImpl(
+      remoteDataSource: AnimalsRemoteDataSourceImpl(cliente),
+      cacheService: cache,
+    );
+    final alimentacion = FeedingRepositoryImpl(
+      remoteDataSource: FeedingRemoteDataSourceImpl(cliente),
+      cacheService: cache,
+    );
+
+    await cache.setOfflineMode(true);
+    final alta = await animales.createLote(
+      codigo: 'COR-OFF',
+      nombre: 'Creado sin conexión',
+      fase: 'Ceba',
+      galpon: 'Galpón 1',
+    );
+    final corral = alta.getOrElse((f) => throw StateError(f.message));
+    expect(corral.uuid, isNull);
+
+    // Aún con red disponible, se espera el alta del corral.
+    await cache.setOfflineMode(false);
+    final racion = await alimentacion.registrarRacion(
+      corralId: corral.id,
+      corralCodigo: corral.codigo,
+      alimentoItemId: 'alimento-1',
+      alimentoNombre: 'Alimento de ceba',
+      faseAlimentacion: 'ceba',
+      cantidadKg: 3.5,
+    );
+    expect(racion.isRight(), isTrue);
+    expect(adaptador.peticiones, isEmpty);
+    final cola = cache.getOfflineQueue();
+    expect(cola, hasLength(2));
+    final payload = cola.last['payload'] as Map;
+    expect(payload['_local_corral_ref'], corral.id);
+    expect(payload.containsKey('corral_id'), isFalse);
+
+    final sync = SyncRepositoryImpl(
+      remoteDataSource: SyncRemoteDataSourceImpl(cliente),
+      cacheService: cache,
+    );
+    expect((await sync.syncOfflineQueue()).getOrElse((_) => -1), 2);
+    expect(adaptador.peticiones.map((r) => r.path), [
+      '/corrales',
+      '/alimentacion/raciones',
+    ]);
+    expect(cache.resolverUuidServidorCorral(corral.id), uuidServidor);
+    final colaFinal = cache.getOfflineQueue();
+    expect(colaFinal.map((r) => r['status']), everyElement('enviado'));
+    expect(colaFinal.last['payload']['id_local'], payload['id_local']);
   });
 
   test('una referencia local desconocida no se envía ni se borra: queda en error',

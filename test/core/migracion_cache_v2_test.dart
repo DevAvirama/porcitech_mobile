@@ -136,6 +136,52 @@ void main() {
   Map<String, dynamic> porId(List<Map<String, dynamic>> lista, String id) =>
       lista.firstWhere((m) => m['id'] == id);
 
+  test('migra el corral numérico de las raciones v1 sin perder registros',
+      () async {
+    const endpoint = '/alimentacion/raciones';
+    final valores = estadoV1(colaExtra: [
+      item('r1', endpoint, {'corral_id': '$loteOffline', 'cantidad_kg': 2}),
+      item('r2', '/api/v1$endpoint', {'corral_id': '$hashCorralServidor'}),
+      item('r3', endpoint, {'corral_id': '999'}),
+      item('r4', endpoint, {'corral_id': corralServidor}),
+      item('r5', endpoint, {'corral_id': '$loteOffline'}, status: 'enviado'),
+    ]);
+    final prefs = await prefsCon(valores);
+    final migracion = MigracionCacheV2(prefs, generarUuid: generador());
+    await migracion.ejecutar();
+
+    final cola = leer(prefs, colaKey);
+    final ref = leer(prefs, lotesKey)
+        .singleWhere((l) => l['legacy_int_id'] == loteOffline)['id'];
+    expect(porId(cola, 'r1')['payload'], {
+      '_local_corral_ref': ref,
+      'cantidad_kg': 2,
+      'id_local': 'r1',
+    });
+    expect(porId(cola, 'r2')['payload']['corral_id'], corralServidor);
+    final irresoluble = porId(cola, 'r3');
+    expect(irresoluble['status'], 'error');
+    expect(irresoluble['errorMessage'], contains('referencia antigua #999'));
+    expect(irresoluble['payload']['_local_corral_id'], 999);
+    expect(irresoluble['payload'].containsKey('corral_id'), isFalse);
+    expect(porId(cola, 'r4')['payload']['corral_id'], corralServidor);
+    expect(porId(cola, 'r5')['payload']['corral_id'], '$loteOffline');
+    expect(prefs.getString(MigracionCacheV2.claveRespaldoCola), valores[colaKey]);
+  });
+
+  test('respalda una cola que solo contiene raciones v1 irresolubles', () async {
+    final raw = jsonEncode([
+      item('r1', '/alimentacion/raciones', {'corral_id': '12345'}),
+    ]);
+    final prefs = await prefsCon({colaKey: raw});
+    final migracion = MigracionCacheV2(prefs);
+    final resultado = await migracion.ejecutar();
+
+    expect(resultado.itemsEnError, 1);
+    expect(leer(prefs, colaKey).single['status'], 'error');
+    expect(prefs.getString(MigracionCacheV2.claveRespaldoCola), raw);
+  });
+
   group('caché de corrales y animales', () {
     test('UUID del servidor pasa a ser el id; los offline reciben UUID v4 y legacy_int_id',
         () async {

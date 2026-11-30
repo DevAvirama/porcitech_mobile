@@ -75,7 +75,7 @@ class FeedingNotifier extends Notifier<FeedingState> {
   }
 
   Future<bool> registrarRacion({
-    required String corralUuid,
+    required String corralId,
     required String corralCodigo,
     required String alimentoItemId,
     required String alimentoNombre,
@@ -86,7 +86,7 @@ class FeedingNotifier extends Notifier<FeedingState> {
     state = state.copyWith(isLoading: true, errorMessage: null);
 
     final result = await _repository.registrarRacion(
-      corralUuid: corralUuid,
+      corralId: corralId,
       corralCodigo: corralCodigo,
       alimentoItemId: alimentoItemId,
       alimentoNombre: alimentoNombre,

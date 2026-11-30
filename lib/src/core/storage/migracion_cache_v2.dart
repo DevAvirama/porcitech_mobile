@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../constants/api_constants.dart';
 import 'local_cache_service.dart';
 
 /// Resumen de una ejecución de [MigracionCacheV2].
@@ -150,6 +151,12 @@ class MigracionCacheV2 {
         final payload = item['payload'];
         if (payload is! Map<String, dynamic>) continue;
         final endpoint = item['endpoint']?.toString() ?? '';
+        // Alimentación v1 ponía el entero local directamente en corral_id.
+        final corralRacionV1 = _idCorralRacionV1(endpoint, payload);
+        if (corralRacionV1 != null) {
+          payload.remove('corral_id');
+          payload[_legacyCorral] = corralRacionV1;
+        }
         final errores = <String>[];
         var aServidor = false;
         var aLocal = false;
@@ -254,8 +261,10 @@ class MigracionCacheV2 {
     return cola.any((item) {
       if (_estado(item) == 'enviado') return false;
       final p = item['payload'];
-      return p is Map &&
-          (p.containsKey(_legacyAnimal) || p.containsKey(_legacyCorral));
+      return p is Map<String, dynamic> &&
+          (p.containsKey(_legacyAnimal) ||
+              p.containsKey(_legacyCorral) ||
+              _idCorralRacionV1(item['endpoint']?.toString() ?? '', p) != null);
     });
   }
 
@@ -348,6 +357,14 @@ class MigracionCacheV2 {
 
   static bool _esAlta(String endpoint, String alta) =>
       endpoint == alta || endpoint == '/api/v1$alta';
+
+  static int? _idCorralRacionV1(
+    String endpoint,
+    Map<String, dynamic> payload,
+  ) =>
+      _esAlta(endpoint, ApiConstants.raciones)
+          ? _enteroLegacy(payload['corral_id'])
+          : null;
 
   static List<String> _camposAnimal(String endpoint) {
     if (endpoint.contains('/pesajes')) return const ['id_cerdo'];

@@ -75,7 +75,7 @@ class FeedingRepositoryImpl implements FeedingRepository {
 
   @override
   Future<Either<Failure, FeedingRationEntity>> registrarRacion({
-    required String corralUuid,
+    required String corralId,
     required String corralCodigo,
     required String alimentoItemId,
     required String alimentoNombre,
@@ -83,8 +83,12 @@ class FeedingRepositoryImpl implements FeedingRepository {
     required double cantidadKg,
     String? observaciones,
   }) async {
+    final corralUuid = cacheService.resolverUuidServidorCorral(corralId);
     final payload = <String, dynamic>{
-      'corral_id': corralUuid,
+      if (corralUuid != null)
+        'corral_id': corralUuid
+      else
+        '_local_corral_ref': corralId,
       'alimento_item_id': alimentoItemId,
       'fase_alimentacion': faseAlimentacion,
       'cantidad_kg': cantidadKg,
@@ -94,7 +98,7 @@ class FeedingRepositoryImpl implements FeedingRepository {
 
     final nuevaRacion = FeedingRationEntity(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      corralUuid: corralUuid,
+      corralUuid: corralUuid ?? corralId,
       corralCodigo: corralCodigo,
       alimentoItemId: alimentoItemId,
       alimentoNombre: alimentoNombre,
@@ -104,7 +108,7 @@ class FeedingRepositoryImpl implements FeedingRepository {
       observaciones: observaciones,
     );
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || corralUuid == null) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.raciones,
         method: 'POST',
