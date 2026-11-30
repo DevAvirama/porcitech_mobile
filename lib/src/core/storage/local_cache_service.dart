@@ -28,6 +28,7 @@ class LocalCacheService {
   static const String _keyCachedProtocols = 'porcitech_cached_protocols';
   static const String _keyCachedServices = 'porcitech_cached_services';
   static const String _keyLastCatalogSyncAt = 'porcitech_last_catalog_sync_at';
+  static const String _keyLimitesPesaje = 'porcitech_cached_limites_pesaje';
 
   /// D8: mapa persistente "UUID local → UUID del servidor" de animales y
   /// corrales creados sin conexión. Sustituye a los registros estáticos en
@@ -310,4 +311,5 @@ class LocalCacheService {
   String get keyCachedWithdrawals => _keyCachedWithdrawals;
   String get keyCachedProtocols => _keyCachedProtocols;
   String get keyCachedServices => _keyCachedServices;
+  String get keyLimitesPesaje => _keyLimitesPesaje;
 }

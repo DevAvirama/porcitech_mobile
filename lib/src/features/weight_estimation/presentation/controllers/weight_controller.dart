@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/repositories/weight_repository_impl.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
 
@@ -15,6 +16,11 @@ final weightRepositoryProvider = Provider<WeightRepository>((ref) {
   final remote = ref.watch(weightRemoteDataSourceProvider);
   final cache = ref.watch(localCacheServiceProvider);
   return WeightRepositoryImpl(remoteDataSource: remote, cacheService: cache);
+});
+
+/// Límites de peso del servidor (D7); con respaldo 0,5–500 kg sin red.
+final limitesPesajeProvider = FutureProvider<LimitesPesaje>((ref) {
+  return ref.watch(weightRepositoryProvider).obtenerLimitesPesaje();
 });
 
 class WeightState {

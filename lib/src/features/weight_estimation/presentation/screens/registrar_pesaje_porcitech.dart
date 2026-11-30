@@ -7,6 +7,7 @@ import 'package:porcitech_mobile/src/core/widgets/giant_numeric_keypad.dart';
 import 'package:porcitech_mobile/src/core/widgets/porcino_picker_sheet.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
 
 /// Pantalla: Registro de Pesaje Rápido (`registrar_pesaje_porcitech`).
@@ -100,12 +101,23 @@ class _RegistrarPesajePorcitechState
     );
   }
 
+  /// Límites del servidor (D7); mientras cargan o sin red, el respaldo local.
+  LimitesPesaje get _limites =>
+      ref.read(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+
+  static String _kg(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
   Future<void> _handleConfirmarPesaje() async {
     final pesoFinal = _currentParsedWeight;
-    if (pesoFinal <= 1.0 || pesoFinal > 450.0) {
+    final limites = _limites;
+    if (!limites.admite(pesoFinal)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ingrese un peso válido entre 1.0 kg y 450.0 kg'),
+        SnackBar(
+          content: Text(
+            'Ingrese un peso válido entre ${_kg(limites.pesoMinKg)} kg y '
+            '${_kg(limites.pesoMaxKg)} kg',
+          ),
           backgroundColor: AppColors.alertRedDark,
         ),
       );
@@ -137,6 +149,9 @@ class _RegistrarPesajePorcitechState
   @override
   Widget build(BuildContext context) {
     final weightState = ref.watch(weightNotifierProvider);
+    // Descarga (o lee de caché) los límites al abrir la pantalla.
+    final limites =
+        ref.watch(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
     final gdp = _gdpCalculada;
     final clasificacion =
         ZootechnicalConstants.clasificarDesempenoGdp(gdp, _porcino.fase);
@@ -246,9 +261,10 @@ class _RegistrarPesajePorcitechState
               ),
               child: Column(
                 children: [
-                  const Text(
-                    'LECTURA DE BÁSCULA DIGITAL',
-                    style: TextStyle(
+                  Text(
+                    'LECTURA DE BÁSCULA DIGITAL • '
+                    '${_kg(limites.pesoMinKg)}–${_kg(limites.pesoMaxKg)} KG',
+                    style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: AppColors.slateMuted,

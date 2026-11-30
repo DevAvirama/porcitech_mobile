@@ -3,10 +3,14 @@ import 'package:dio/dio.dart';
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
+import '../../domain/entities/limites_pesaje.dart';
 import '../../domain/entities/weight_record_entity.dart';
 import '../../../../core/utils/fechas.dart';
 
 abstract class WeightRemoteDataSource {
+  /// `GET /pesajes/limites` (D7). Lanza [AppException] si falla.
+  Future<LimitesPesaje> getLimitesPesaje();
+
   Future<WeightRecordEntity> registrarPesaje({
     required String porcinoId,
     String? animalUuid,
@@ -32,6 +36,22 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
   final DioClient _client;
 
   WeightRemoteDataSourceImpl(this._client);
+
+  @override
+  Future<LimitesPesaje> getLimitesPesaje() async {
+    try {
+      final response = await _client.get(ApiConstants.limitesPesaje);
+      final limites = LimitesPesaje.fromJson(response.data);
+      if (limites == null) {
+        throw const ServerException('Respuesta inválida de /pesajes/limites.');
+      }
+      return limites;
+    } on AppException {
+      rethrow;
+    } catch (e) {
+      throw ServerException(e.toString());
+    }
+  }
 
   @override
   Future<WeightRecordEntity> registrarPesaje({

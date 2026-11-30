@@ -1,9 +1,16 @@
 import 'dart:io';
 import 'package:fpdart/fpdart.dart';
 import '../../../../core/errors/failures.dart';
+import '../entities/limites_pesaje.dart';
 import '../entities/weight_record_entity.dart';
 
 abstract class WeightRepository {
+  /// Límites de peso del servidor; sin red usa la última copia en caché y, si
+  /// no hay ninguna, [LimitesPesaje.respaldo]. Nunca falla.
+  Future<LimitesPesaje> obtenerLimitesPesaje();
+
+  /// `corralUuid` es opcional (D7-BE): el servidor usa el corral del animal;
+  /// solo se envía cuando la app lo conoce.
   Future<Either<Failure, WeightRecordEntity>> registrarPesaje({
     required String porcinoId,
     String? animalUuid,

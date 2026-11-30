@@ -6,6 +6,7 @@ import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
 import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
 import 'package:porcitech_mobile/src/core/utils/fechas.dart';
@@ -18,6 +19,22 @@ class WeightRepositoryImpl implements WeightRepository {
     required this.remoteDataSource,
     required this.cacheService,
   });
+
+  LimitesPesaje _limitesEnCache() =>
+      LimitesPesaje.fromJson(cacheService.getCachedJson(cacheService.keyLimitesPesaje)) ??
+      LimitesPesaje.respaldo;
+
+  @override
+  Future<LimitesPesaje> obtenerLimitesPesaje() async {
+    if (cacheService.isOfflineModeEnabled()) return _limitesEnCache();
+    try {
+      final limites = await remoteDataSource.getLimitesPesaje();
+      await cacheService.cacheJson(cacheService.keyLimitesPesaje, limites.toJson());
+      return limites;
+    } catch (_) {
+      return _limitesEnCache();
+    }
+  }
 
   @override
   Future<Either<Failure, WeightRecordEntity>> registrarPesaje({
