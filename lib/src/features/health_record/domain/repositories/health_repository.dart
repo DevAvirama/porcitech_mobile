@@ -4,7 +4,7 @@ import '../entities/health_event_entity.dart';
 
 abstract class HealthRepository {
   Future<Either<Failure, HealthEventEntity>> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,

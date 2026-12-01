@@ -80,7 +80,7 @@ class HealthNotifier extends Notifier<HealthState> {
   }
 
   Future<bool> registrarEvento({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,

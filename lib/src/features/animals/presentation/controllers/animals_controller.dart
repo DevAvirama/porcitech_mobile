@@ -110,7 +110,7 @@ class AnimalsNotifier extends Notifier<AnimalsListState> {
     required String raza,
     required String sexo,
     required DateTime fechaNacimiento,
-    required int loteId,
+    required String loteId,
     String? corralUuid,
     String estado = 'levante',
     double pesoInicialKg = 0.0,
@@ -179,7 +179,7 @@ final lotesListProvider = FutureProvider<List<LoteEntity>>((ref) async {
 });
 
 final porcinoDetailProvider =
-    FutureProvider.family<PorcinoEntity, int>((ref, id) async {
+    FutureProvider.family<PorcinoEntity, String>((ref, id) async {
   final repository = ref.watch(animalsRepositoryProvider);
   final result = await repository.getPorcinoById(id);
   return result.fold(

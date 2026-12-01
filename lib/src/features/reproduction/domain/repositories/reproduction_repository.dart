@@ -5,7 +5,7 @@ import '../entities/reproduction_event_entity.dart';
 abstract class ReproductionRepository {
   Future<Either<Failure, List<ReproductionServiceEntity>>> getServicios();
   Future<Either<Failure, ReproductionServiceEntity>> registrarServicio({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     required String tipoServicio,
@@ -21,7 +21,7 @@ abstract class ReproductionRepository {
 
   Future<Either<Failure, List<ReproductionEventEntity>>> getPartos();
   Future<Either<Failure, ReproductionEventEntity>> registrarParto({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     String? corralMaternidadUuid,
     required DateTime fecha,
@@ -35,7 +35,7 @@ abstract class ReproductionRepository {
 
   Future<Either<Failure, List<WeaningEventEntity>>> getDestetes();
   Future<Either<Failure, WeaningEventEntity>> registrarDestete({
-    required int porcinoId,
+    required String porcinoId,
     String? hembraUuid,
     required String hembraArete,
     String? corralDestinoUuid,

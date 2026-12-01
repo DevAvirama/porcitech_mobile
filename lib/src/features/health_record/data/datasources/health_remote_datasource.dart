@@ -1,12 +1,12 @@
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/network/dio_client.dart';
-import '../../../animals/data/models/porcino_model.dart';
 import '../../domain/entities/health_event_entity.dart';
+import '../../../../core/utils/fechas.dart';
 
 abstract class HealthRemoteDataSource {
   Future<HealthEventEntity> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -47,7 +47,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
 
   @override
   Future<HealthEventEntity> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -64,8 +64,8 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
   }) async {
     try {
       final fechaFin = fecha.add(Duration(days: diasRetiro));
-      final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-      final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+      final resolvedAnimalUuid = animalUuid;
+      final resolvedCorralUuid = corralUuid;
       final tipoEvento = normalizeTipoEvento(tipo);
 
       final responseEvento = await _client.post(
@@ -83,7 +83,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
           'diagnostico': diagnostico != null && diagnostico.trim().isNotEmpty
               ? diagnostico.trim()
               : 'Aplicación de $medicamento (Lote $loteBiologico)',
-          'fecha_tratamiento': fecha.toIso8601String(),
+          'fecha_tratamiento': instanteUtc(fecha),
           'tiempo_retiro_dias': diasRetiro,
           if (observaciones != null && observaciones.trim().isNotEmpty)
             'observaciones': observaciones.trim(),
@@ -91,22 +91,12 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
       );
 
       final data = responseEvento.data;
-      int id = 1;
-      String? uuidStr;
-      if (data is Map<String, dynamic> && data['id'] != null) {
-        final rawId = data['id'];
-        if (rawId is int) {
-          id = rawId;
-        } else {
-          uuidStr = rawId.toString();
-          final idStr = uuidStr.replaceAll('-', '');
-          id = int.tryParse(idStr.length >= 8 ? idStr.substring(0, 8) : idStr, radix: 16) ??
-              uuidStr.hashCode.abs();
-        }
-      }
+      final String? uuidStr = (data is Map<String, dynamic> && data['id'] != null)
+          ? data['id'].toString()
+          : null;
 
       return HealthEventEntity(
-        id: id,
+        id: uuidStr,
         uuid: uuidStr,
         porcinoId: porcinoId,
         animalUuid: resolvedAnimalUuid,
@@ -149,7 +139,7 @@ class HealthRemoteDataSourceImpl implements HealthRemoteDataSource {
           final diasRetiro = (m['tiempo_retiro_dias'] as num?)?.toInt() ?? 0;
           return HealthEventEntity(
             uuid: m['id']?.toString(),
-            porcinoId: 0,
+            porcinoId: m['animal_id']?.toString() ?? '',
             animalUuid: m['animal_id']?.toString(),
             animalArete: m['animal_arete']?.toString(),
             corralCodigo: m['corral_codigo']?.toString(),

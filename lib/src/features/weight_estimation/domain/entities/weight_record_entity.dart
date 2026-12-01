@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
 
 class WeightRecordEntity extends Equatable {
-  final int? id;
-  final int porcinoId;
+  final String? id; // UUID del registro en el servidor (null si quedó en cola)
+  final String porcinoId; // UUID del animal (servidor o local)
   final double peso;
   final DateTime fecha;
   final String tipo; // 'manual' | 'ia'
@@ -22,7 +22,7 @@ class WeightRecordEntity extends Equatable {
 }
 
 class IaWeightEstimationResult extends Equatable {
-  final int porcinoId;
+  final String porcinoId;
   final double pesoEstimado;
   final String unidad;
   final String metodo;
@@ -34,6 +34,15 @@ class IaWeightEstimationResult extends Equatable {
   final String? imagenAnotadaBase64;
   final String? anguloVista;
   final bool persistido;
+
+  /// V9: cómo se obtuvo la escala (`aruco_en_vivo`, `fabrica_cenital`, …).
+  final String? metodoCalibracion;
+
+  /// V9: aviso del servidor sobre la calidad de la estimación.
+  final String? advertencia;
+
+  /// D1: el `id_local` ya estaba registrado y el servidor devolvió el previo.
+  final bool reintento;
 
   const IaWeightEstimationResult({
     required this.porcinoId,
@@ -48,6 +57,9 @@ class IaWeightEstimationResult extends Equatable {
     this.imagenAnotadaBase64,
     this.anguloVista,
     this.persistido = false,
+    this.metodoCalibracion,
+    this.advertencia,
+    this.reintento = false,
   });
 
   @override
@@ -64,5 +76,8 @@ class IaWeightEstimationResult extends Equatable {
         imagenAnotadaBase64,
         anguloVista,
         persistido,
+        metodoCalibracion,
+        advertencia,
+        reintento,
       ];
 }

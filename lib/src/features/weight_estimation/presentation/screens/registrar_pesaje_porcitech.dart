@@ -1,27 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:porcitech_mobile/src/core/constants/zootechnical_constants.dart';
+import 'package:porcitech_mobile/src/core/di/core_providers.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
 import 'package:porcitech_mobile/src/core/widgets/giant_numeric_keypad.dart';
 import 'package:porcitech_mobile/src/core/widgets/porcino_picker_sheet.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
+import 'package:uuid/uuid.dart';
 
 /// Pantalla: Registro de Pesaje Rápido (`registrar_pesaje_porcitech`).
 /// Teclado numérico gigante para guantes, selector dinámico de ejemplar,
 /// cálculo automático de GDP y sincronización con `/pesajes/manual`.
+///
+/// D3 / V11 (modo recolección): el peso que se guarda es siempre el de la
+/// báscula que digita el operario; la foto IA es una referencia opcional y su
+/// estimación nunca se precarga en este formulario.
 class RegistrarPesajePorcitech extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
-  final double? initialWeight;
-  final VoidCallback onOpenCapturaIa;
+
+  /// Abre la foto de referencia del ejemplar seleccionado en ese momento.
+  final void Function(PorcinoEntity porcino) onOpenCapturaIa;
   final VoidCallback onPesajeGuardado;
 
   const RegistrarPesajePorcitech({
     super.key,
     required this.porcino,
-    this.initialWeight,
     required this.onOpenCapturaIa,
     required this.onPesajeGuardado,
   });
@@ -31,20 +38,29 @@ class RegistrarPesajePorcitech extends ConsumerStatefulWidget {
       _RegistrarPesajePorcitechState();
 }
 
+typedef _PesajeManual = ({
+  String porcinoId,
+  String codigo,
+  String? animalUuid,
+  String? corralUuid,
+  double peso,
+  DateTime fecha,
+  String idLocal,
+});
+
 class _RegistrarPesajePorcitechState
     extends ConsumerState<RegistrarPesajePorcitech> {
   late PorcinoEntity _porcino;
   late String _inputWeight;
   late double _pesoAnterior;
   late final DateTime _fechaAnterior;
+  _PesajeManual? _pesajePendiente;
 
   @override
   void initState() {
     super.initState();
     _porcino = widget.porcino;
-    _inputWeight = widget.initialWeight != null
-        ? widget.initialWeight!.toStringAsFixed(1)
-        : '0';
+    _inputWeight = '0';
     _pesoAnterior = _porcino.pesoActual;
     _fechaAnterior = DateTime.now().subtract(const Duration(days: 7));
   }
@@ -53,7 +69,7 @@ class _RegistrarPesajePorcitechState
     final picked = await PorcinoPickerSheet.show(
       context,
       title: 'Seleccionar Porcino para Pesaje',
-      subtitle: 'Elija el ejemplar a pesar en báscula o cámara cenital IA',
+      subtitle: 'Elija el ejemplar a pesar en la báscula',
     );
     if (picked != null && mounted) {
       setState(() {
@@ -100,43 +116,101 @@ class _RegistrarPesajePorcitechState
     );
   }
 
+  /// Límites del servidor (D7); mientras cargan o sin red, el respaldo local.
+  LimitesPesaje get _limites =>
+      ref.read(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+
+  static String _kg(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
   Future<void> _handleConfirmarPesaje() async {
+    final pendiente = _pesajePendiente;
+    if (pendiente != null) {
+      await _enviarPesaje(pendiente);
+      return;
+    }
+
     final pesoFinal = _currentParsedWeight;
-    if (pesoFinal <= 1.0 || pesoFinal > 450.0) {
+    final limites = _limites;
+    if (!limites.admite(pesoFinal)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ingrese un peso válido entre 1.0 kg y 450.0 kg'),
+        SnackBar(
+          content: Text(
+            'Ingrese un peso válido entre ${_kg(limites.pesoMinKg)} kg y '
+            '${_kg(limites.pesoMaxKg)} kg',
+          ),
           backgroundColor: AppColors.alertRedDark,
         ),
       );
       return;
     }
 
+    final cache = ref.read(localCacheServiceProvider);
+    await _enviarPesaje((
+      porcinoId: _porcino.id,
+      codigo: _porcino.codigo,
+      animalUuid: _porcino.uuid ?? cache.resolverUuidServidorAnimal(_porcino.id),
+      corralUuid:
+          _porcino.corralUuid ?? cache.resolverCorralUuidDeAnimal(_porcino.id),
+      peso: pesoFinal,
+      fecha: DateTime.now(),
+      idLocal: const Uuid().v4(),
+    ));
+  }
+
+  Future<void> _enviarPesaje(_PesajeManual pesaje) async {
+    if (ref.read(weightNotifierProvider).isLoading) return;
     final success = await ref.read(weightNotifierProvider.notifier).registrarPesaje(
-          porcinoId: _porcino.id,
-          animalUuid: _porcino.uuid,
-          corralUuid: _porcino.corralUuid,
-          peso: pesoFinal,
-          fecha: DateTime.now(),
+          porcinoId: pesaje.porcinoId,
+          animalUuid: pesaje.animalUuid,
+          corralUuid: pesaje.corralUuid,
+          peso: pesaje.peso,
+          fecha: pesaje.fecha,
           tipo: 'manual',
+          idLocal: pesaje.idLocal,
+          referenciasResueltas: true,
         );
 
-    if (success && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Pesaje de ${pesoFinal.toStringAsFixed(1)} kg guardado para ${_porcino.codigo}',
+    if (!mounted) return;
+    if (!success) {
+      final state = ref.read(weightNotifierProvider);
+      if (state.idLocalPendiente == pesaje.idLocal) {
+        setState(() => _pesajePendiente = pesaje);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              state.errorMessage ?? 'No se pudo guardar el pesaje. Intente nuevamente.',
+            ),
+            backgroundColor: AppColors.alertRedDark,
           ),
-          backgroundColor: AppColors.senaGreen,
-        ),
-      );
-      widget.onPesajeGuardado();
+        );
+      }
+      return;
     }
+
+    setState(() {
+      _pesajePendiente = null;
+      _inputWeight = '0';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Pesaje de ${pesaje.peso.toStringAsFixed(1)} kg guardado para ${pesaje.codigo}',
+        ),
+        backgroundColor: AppColors.senaGreen,
+      ),
+    );
+    widget.onPesajeGuardado();
   }
 
   @override
   Widget build(BuildContext context) {
     final weightState = ref.watch(weightNotifierProvider);
+    final pendiente = _pesajePendiente;
+    // Descarga (o lee de caché) los límites al abrir la pantalla.
+    final limites =
+        ref.watch(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
     final gdp = _gdpCalculada;
     final clasificacion =
         ZootechnicalConstants.clasificarDesempenoGdp(gdp, _porcino.fase);
@@ -165,8 +239,8 @@ class _RegistrarPesajePorcitechState
           ),
           IconButton(
             icon: const Icon(Icons.camera_alt_outlined, color: AppColors.senaGreen),
-            tooltip: 'Estimar con Cámara IA',
-            onPressed: widget.onOpenCapturaIa,
+            tooltip: 'Foto de referencia (IA)',
+            onPressed: () => widget.onOpenCapturaIa(_porcino),
           ),
         ],
       ),
@@ -246,9 +320,10 @@ class _RegistrarPesajePorcitechState
               ),
               child: Column(
                 children: [
-                  const Text(
-                    'LECTURA DE BÁSCULA DIGITAL',
-                    style: TextStyle(
+                  Text(
+                    'LECTURA DE BÁSCULA DIGITAL • '
+                    '${_kg(limites.pesoMinKg)}–${_kg(limites.pesoMaxKg)} KG',
+                    style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: AppColors.slateMuted,
@@ -298,14 +373,18 @@ class _RegistrarPesajePorcitechState
                           color: AppColors.primaryDark,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          _currentParsedWeight > 0
-                              ? 'GDP estimada: ${gdp >= 0 ? "+" : ""}${gdp.toInt()} g/día • $clasificacion'
-                              : 'Digite el peso en kg o use la cámara cenital IA',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primaryDark,
+                        // Flexible: en pantallas angostas el texto se parte en
+                        // dos líneas en vez de desbordar la fila.
+                        Flexible(
+                          child: Text(
+                            _currentParsedWeight > 0
+                                ? 'GDP estimada: ${gdp >= 0 ? "+" : ""}${gdp.toInt()} g/día • $clasificacion'
+                                : 'Digite en kg el peso que marca la báscula',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryDark,
+                            ),
                           ),
                         ),
                       ],
@@ -325,6 +404,40 @@ class _RegistrarPesajePorcitechState
             ),
             const SizedBox(height: 20),
 
+            if (pendiente != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sin respuesta para ${pendiente.codigo} '
+                        '(${pendiente.peso.toStringAsFixed(1)} kg). '
+                        'Puede que el servidor ya lo haya guardado. Confirmar o '
+                        'reintentar vuelve a enviar ese mismo pesaje.',
+                      ),
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: weightState.isLoading
+                                ? null
+                                : () => _enviarPesaje(pendiente),
+                            child: const Text('Reintentar'),
+                          ),
+                          TextButton(
+                            onPressed: weightState.isLoading
+                                ? null
+                                : () => setState(() => _pesajePendiente = null),
+                            child: const Text('Cancelar reintento'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
             // --- BOTÓN CONFIRMAR PESAJE ---
             TactileButton(
               text: 'Confirmar y Guardar Pesaje',
@@ -337,10 +450,10 @@ class _RegistrarPesajePorcitechState
             OutlinedButton.icon(
               icon: const Icon(Icons.center_focus_strong_rounded, color: AppColors.senaBlue),
               label: const Text(
-                'Estimar Peso con Cámara Cenital (Visión IA)',
+                'Tomar Foto de Referencia (Visión IA)',
                 style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.senaBlue),
               ),
-              onPressed: widget.onOpenCapturaIa,
+              onPressed: () => widget.onOpenCapturaIa(_porcino),
             ),
           ],
         ),

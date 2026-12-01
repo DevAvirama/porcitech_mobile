@@ -3,10 +3,11 @@ import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/errors/exceptions.dart';
 import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
-import 'package:porcitech_mobile/src/features/animals/data/models/porcino_model.dart';
+import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/health_record/data/datasources/health_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/health_record/domain/entities/health_event_entity.dart';
 import 'package:porcitech_mobile/src/features/health_record/domain/repositories/health_repository.dart';
+import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class HealthRepositoryImpl implements HealthRepository {
   final HealthRemoteDataSource remoteDataSource;
@@ -19,7 +20,7 @@ class HealthRepositoryImpl implements HealthRepository {
 
   @override
   Future<Either<Failure, HealthEventEntity>> registrarEventoSanitario({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     String? medicamentoUuid,
@@ -36,11 +37,14 @@ class HealthRepositoryImpl implements HealthRepository {
   }) async {
     final fechaFin = fecha.add(Duration(days: diasRetiro));
     final tipoEvento = HealthRemoteDataSourceImpl.normalizeTipoEvento(tipo);
-    final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-    final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+    // D8: null solo si el animal se creó sin conexión y aún no se sincroniza.
+    final resolvedAnimalUuid =
+        animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid =
+        corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
+    final animalPendiente = resolvedAnimalUuid == null && porcinoId.isNotEmpty;
 
     final localEntity = HealthEventEntity(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       porcinoId: porcinoId,
       animalUuid: resolvedAnimalUuid,
       tipo: tipoEvento,
@@ -58,7 +62,7 @@ class HealthRepositoryImpl implements HealthRepository {
 
     final offlinePayload = <String, dynamic>{
       'animal_id': ?resolvedAnimalUuid,
-      if (resolvedAnimalUuid == null) '_local_animal_id': porcinoId,
+      if (animalPendiente) '_local_animal_ref': porcinoId,
       'corral_id': ?resolvedCorralUuid,
       'medicamento_id': ?medicamentoUuid,
       'tipo_evento': tipoEvento,
@@ -70,18 +74,18 @@ class HealthRepositoryImpl implements HealthRepository {
       'diagnostico': diagnostico != null && diagnostico.trim().isNotEmpty
           ? diagnostico.trim()
           : 'Aplicación de $medicamento (Lote $loteBiologico)',
-      'fecha_tratamiento': fecha.toIso8601String(),
+      'fecha_tratamiento': instanteUtc(fecha),
       'tiempo_retiro_dias': diasRetiro,
       if (observaciones != null && observaciones.trim().isNotEmpty)
         'observaciones': observaciones.trim(),
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || animalPendiente) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.eventosSanitarios,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Sanidad #$porcinoId: $medicamento ($dosisMl $unidadDosis)',
+        description: 'Sanidad #${etiquetaCorta(porcinoId)}: $medicamento ($dosisMl $unidadDosis)',
       );
       return Right(localEntity);
     }
@@ -112,7 +116,7 @@ class HealthRepositoryImpl implements HealthRepository {
         endpoint: ApiConstants.eventosSanitarios,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Sanidad #$porcinoId: $medicamento ($dosisMl $unidadDosis)',
+        description: 'Sanidad #${etiquetaCorta(porcinoId)}: $medicamento ($dosisMl $unidadDosis)',
       );
       return Right(localEntity);
     } catch (e) {

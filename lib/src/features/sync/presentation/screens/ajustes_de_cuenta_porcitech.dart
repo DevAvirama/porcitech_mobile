@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:porcitech_mobile/src/core/di/core_providers.dart';
+import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
@@ -47,6 +48,60 @@ class _AjustesDeCuentaPorcitechState
       return fallbackName.trim();
     }
     return 'Operario PorciTech';
+  }
+
+  static String _formatoCm(double cm) =>
+      cm == cm.roundToDouble() ? cm.toStringAsFixed(0) : cm.toStringAsFixed(1);
+
+  /// V9: el marcador es obligatorio en cada foto; su lado real fija la escala.
+  Future<void> _editarTamanoMarcador() async {
+    final actual = ref.read(tamanoMarcadorProvider);
+    final controller = TextEditingController(text: _formatoCm(actual));
+    String? error;
+    final nuevo = await showDialog<double>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Tamaño del marcador ArUco'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Lado del cuadro negro (cm)',
+              helperText: 'Mayor que 1 y hasta 100 cm. Por defecto, '
+                  '${_formatoCm(LocalCacheService.tamanoMarcadorPorDefectoCm)} cm.',
+              errorText: error,
+              suffixText: 'cm',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final valor = double.tryParse(
+                  controller.text.trim().replaceAll(',', '.'),
+                );
+                if (valor == null || !LocalCacheService.tamanoMarcadorValido(valor)) {
+                  setDialogState(
+                    () => error = 'Ingrese un valor mayor que 1 y hasta 100 cm',
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(valor);
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Sin dispose inmediato: la animación de cierre del diálogo aún lo usa.
+    if (nuevo == null || !mounted) return;
+    await ref.read(tamanoMarcadorProvider.notifier).actualizar(nuevo);
   }
 
   @override
@@ -334,6 +389,25 @@ class _AjustesDeCuentaPorcitechState
                       setState(() => _pushNotifications = val);
                     },
                   ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.qr_code_2_rounded,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text(
+                      'Tamaño del marcador ArUco',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      'Lado del cuadro impreso: '
+                      '${_formatoCm(ref.watch(tamanoMarcadorProvider))} cm. '
+                      'Se envía con cada foto de pesaje.',
+                      style: const TextStyle(fontSize: 12, color: AppColors.slateMuted),
+                    ),
+                    trailing: const Icon(Icons.edit_outlined, size: 20),
+                    onTap: _editarTamanoMarcador,
+                  ),
                 ],
               ),
             ),
@@ -539,6 +613,12 @@ class _AjustesDeCuentaPorcitechState
         statusIcon = Icons.schedule_rounded;
         statusLabel = 'PENDIENTE';
         break;
+      case SyncItemStatus.descartado:
+        statusColor = AppColors.slateMuted;
+        statusBg = const Color(0xFFF1F5F9);
+        statusIcon = Icons.block_rounded;
+        statusLabel = 'DESCARTADO';
+        break;
     }
 
     final shortUuid = item.idLocal.length >= 8 ? item.idLocal.substring(0, 8) : item.idLocal;
@@ -617,21 +697,25 @@ class _AjustesDeCuentaPorcitechState
             ),
           ],
           if (item.status == SyncItemStatus.error ||
-              item.status == SyncItemStatus.conflicto) ...[
+              item.status == SyncItemStatus.conflicto ||
+              item.status == SyncItemStatus.descartado) ...[
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                TextButton.icon(
-                  onPressed: isSyncing
-                      ? null
-                      : () {
-                          ref.read(syncNotifierProvider.notifier).retryItem(item.id);
-                        },
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Reintentar', style: TextStyle(fontSize: 12)),
-                ),
-                const SizedBox(width: 6),
+                // D1: un pesaje anulado en el servidor no se reintenta.
+                if (item.status != SyncItemStatus.descartado) ...[
+                  TextButton.icon(
+                    onPressed: isSyncing
+                        ? null
+                        : () {
+                            ref.read(syncNotifierProvider.notifier).retryItem(item.id);
+                          },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Reintentar', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 TextButton.icon(
                   onPressed: isSyncing
                       ? null

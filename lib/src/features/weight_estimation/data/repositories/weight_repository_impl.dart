@@ -1,15 +1,24 @@
 import 'dart:io';
 import 'package:fpdart/fpdart.dart';
+import 'package:uuid/uuid.dart';
 import 'package:porcitech_mobile/src/core/constants/api_constants.dart';
 import 'package:porcitech_mobile/src/core/errors/exceptions.dart';
 import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
-import 'package:porcitech_mobile/src/features/animals/data/models/porcino_model.dart';
+import 'package:porcitech_mobile/src/core/utils/etiqueta_id.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
+import 'package:porcitech_mobile/src/core/utils/fechas.dart';
 
 class WeightRepositoryImpl implements WeightRepository {
+  /// D3: una foto con `persistir=false` solo da una estimación de referencia;
+  /// el servidor no guarda nada, así que no tiene sentido encolarla.
+  static const String mensajeReferenciaSinRed =
+      'Sin conexión: la estimación por foto es solo de referencia y necesita '
+      'red. Registre el peso de la báscula: ese sí se guarda sin conexión.';
+
   final WeightRemoteDataSource remoteDataSource;
   final LocalCacheService cacheService;
 
@@ -18,43 +27,69 @@ class WeightRepositoryImpl implements WeightRepository {
     required this.cacheService,
   });
 
+  LimitesPesaje _limitesEnCache() =>
+      LimitesPesaje.fromJson(cacheService.getCachedJson(cacheService.keyLimitesPesaje)) ??
+      LimitesPesaje.respaldo;
+
+  @override
+  Future<LimitesPesaje> obtenerLimitesPesaje() async {
+    if (cacheService.isOfflineModeEnabled()) return _limitesEnCache();
+    try {
+      final limites = await remoteDataSource.getLimitesPesaje();
+      await cacheService.cacheJson(cacheService.keyLimitesPesaje, limites.toJson());
+      return limites;
+    } catch (_) {
+      return _limitesEnCache();
+    }
+  }
+
   @override
   Future<Either<Failure, WeightRecordEntity>> registrarPesaje({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required double peso,
     required DateTime fecha,
     required String tipo,
     String? observaciones,
+    String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
+    // D1: un solo `id_local` por pesaje confirmado, igual en línea y en cola.
+    final idLocalEvento = idLocal ?? const Uuid().v4();
     final record = WeightRecordEntity(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       porcinoId: porcinoId,
       peso: peso,
       fecha: fecha,
       tipo: tipo,
     );
 
-    final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-    final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+    // D8: null solo si el animal se creó sin conexión y aún no se sincroniza;
+    // entonces el pesaje se encola con la referencia local.
+    final resolvedAnimalUuid = referenciasResueltas
+        ? animalUuid
+        : animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid = referenciasResueltas
+        ? corralUuid
+        : corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
     final offlinePayload = <String, dynamic>{
       'id_cerdo': ?resolvedAnimalUuid,
-      if (resolvedAnimalUuid == null) '_local_animal_id': porcinoId,
+      if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,
       'corral_id': ?resolvedCorralUuid,
       'peso_kg': peso,
       'metodo': tipo.toLowerCase().contains('ia') ? 'vision_ai' : 'manual',
-      'tiempo': fecha.toIso8601String(),
+      'tiempo': instanteUtc(fecha),
       if (observaciones != null && observaciones.trim().isNotEmpty)
         'observaciones': observaciones.trim(),
+      'id_local': idLocalEvento,
     };
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (cacheService.isOfflineModeEnabled() || resolvedAnimalUuid == null) {
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.pesos,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Pesaje porcino #$porcinoId: $peso kg ($tipo)',
+        description: 'Pesaje porcino #${etiquetaCorta(porcinoId)}: $peso kg ($tipo)',
       );
       return Right(record);
     }
@@ -68,17 +103,21 @@ class WeightRepositoryImpl implements WeightRepository {
         fecha: fecha,
         tipo: tipo,
         observaciones: observaciones,
+        idLocal: idLocalEvento,
       );
       return Right(remote);
+    } on ResponseTimeoutException catch (e) {
+      // D1: resultado desconocido; no se encola, se reintenta con el mismo id.
+      return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
     } on AppException catch (e) {
       if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        return Left(ServerFailure(e.message, e.statusCode));
+        return Left(ServerFailure(e.message, e.statusCode, e.codigo));
       }
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.pesos,
         method: 'POST',
         payload: offlinePayload,
-        description: 'Pesaje porcino #$porcinoId: $peso kg ($tipo)',
+        description: 'Pesaje porcino #${etiquetaCorta(porcinoId)}: $peso kg ($tipo)',
       );
       return Right(record);
     } catch (e) {
@@ -88,31 +127,43 @@ class WeightRepositoryImpl implements WeightRepository {
 
   @override
   Future<Either<Failure, IaWeightEstimationResult>> estimarPesoPorIa({
-    required int porcinoId,
+    required String porcinoId,
     String? animalUuid,
     String? corralUuid,
     required File imagenCenital,
     bool persistir = true,
-    String anguloVista = 'auto',
+    DateTime? tiempoCaptura,
+    String? idLocal,
   }) async {
-    final resolvedAnimalUuid = animalUuid ?? PorcinoModel.resolveUuid(porcinoId);
-    final resolvedCorralUuid = corralUuid ?? PorcinoModel.resolveCorralUuid(porcinoId);
+    final idLocalEvento = idLocal ?? const Uuid().v4();
+    // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
+    final capturadaEn = tiempoCaptura ?? DateTime.now();
+    final tamanoMarcadorCm = cacheService.getTamanoMarcadorCm();
+    final resolvedAnimalUuid =
+        animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid =
+        corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
 
     Future<IaWeightEstimationResult> queueOfflinePhoto() async {
       final offlinePayload = <String, dynamic>{
         'id_cerdo': ?resolvedAnimalUuid,
-        if (resolvedAnimalUuid == null) '_local_animal_id': porcinoId,
+        if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,
         'corral_id': ?resolvedCorralUuid,
-        'persistir': 'true',
-        'angulo_vista': anguloVista,
+        // D1: se respeta `persistir` del llamador (no se fuerza a true).
+        'persistir': persistir.toString(),
+        'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
+        'marcador_requerido': 'true',
+        'tamano_marcador_cm': tamanoMarcadorCm.toString(),
+        'tiempo_captura': instanteUtc(capturadaEn),
+        'id_local': idLocalEvento,
       };
       await cacheService.enqueueSyncItem(
         endpoint: ApiConstants.iaEstimarPeso,
         method: 'POST',
         payload: offlinePayload,
         filePath: imagenCenital.path,
-        description: 'Foto de pesaje porcino #$porcinoId ($anguloVista)',
+        description: 'Foto cenital de pesaje porcino #${etiquetaCorta(porcinoId)}',
       );
       return IaWeightEstimationResult(
         porcinoId: porcinoId,
@@ -120,13 +171,16 @@ class WeightRepositoryImpl implements WeightRepository {
         unidad: 'kg',
         metodo: 'cola_offline',
         fecha: DateTime.now(),
-        confianzaIa: 0.0,
-        anguloVista: anguloVista,
+        anguloVista: ApiConstants.anguloVistaCenital,
         persistido: false,
       );
     }
 
-    if (cacheService.isOfflineModeEnabled()) {
+    if (!persistir) {
+      if (cacheService.isOfflineModeEnabled()) {
+        return const Left(NetworkFailure(mensajeReferenciaSinRed));
+      }
+    } else if (cacheService.isOfflineModeEnabled() || resolvedAnimalUuid == null) {
       final queued = await queueOfflinePhoto();
       return Right(queued);
     }
@@ -138,15 +192,21 @@ class WeightRepositoryImpl implements WeightRepository {
         corralUuid: resolvedCorralUuid,
         imagenCenital: imagenCenital,
         persistir: persistir,
-        anguloVista: anguloVista,
+        tiempoCaptura: capturadaEn,
+        tamanoMarcadorCm: tamanoMarcadorCm,
+        idLocal: idLocalEvento,
       );
       return Right(result);
+    } on ResponseTimeoutException catch (e) {
+      return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
     } on NoInternetException {
+      if (!persistir) return const Left(NetworkFailure(mensajeReferenciaSinRed));
       final queued = await queueOfflinePhoto();
       return Right(queued);
     } on AppException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        return Left(ServerFailure(e.message, e.statusCode));
+      if (!persistir ||
+          (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500)) {
+        return Left(ServerFailure(e.message, e.statusCode, e.codigo));
       }
       final queued = await queueOfflinePhoto();
       return Right(queued);

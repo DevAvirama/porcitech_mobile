@@ -4,7 +4,11 @@ enum SyncItemStatus {
   pendiente,
   enviado,
   error,
-  conflicto;
+  conflicto,
+
+  /// D1: el servidor anuló ese pesaje (`404 pesaje_anulado`). Estado final:
+  /// se muestra en la cola y no se reintenta.
+  descartado;
 
   static SyncItemStatus fromString(String? raw) {
     switch (raw?.toLowerCase()) {
@@ -14,6 +18,8 @@ enum SyncItemStatus {
         return SyncItemStatus.error;
       case 'conflicto':
         return SyncItemStatus.conflicto;
+      case 'descartado':
+        return SyncItemStatus.descartado;
       default:
         return SyncItemStatus.pendiente;
     }

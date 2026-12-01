@@ -43,8 +43,14 @@ class SyncState {
       queueItems.where((i) => i.status == SyncItemStatus.error).length;
   int get conflictCount =>
       queueItems.where((i) => i.status == SyncItemStatus.conflicto).length;
-  int get totalUnsentCount =>
-      queueItems.where((i) => i.status != SyncItemStatus.enviado).length;
+  int get discardedCount =>
+      queueItems.where((i) => i.status == SyncItemStatus.descartado).length;
+
+  /// Lo que falta por enviar: sin `enviado` ni `descartado` (estados finales).
+  int get totalUnsentCount => queueItems
+      .where((i) =>
+          i.status != SyncItemStatus.enviado && i.status != SyncItemStatus.descartado)
+      .length;
 
   SyncState copyWith({
     bool? isSyncing,

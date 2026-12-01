@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  S9 (M-15): política de red para builds release y profile.
+  El tráfico HTTP en claro queda bloqueado: el JWT y las fotos de pesaje solo
+  viajan por HTTPS (https://api.porcitech.me/api/v1 por defecto).
+  El source set debug sobrescribe este archivo para permitir la API local en LAN.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

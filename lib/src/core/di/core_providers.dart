@@ -55,16 +55,35 @@ class ApiBaseUrlNotifier extends Notifier<String> {
     final prefs = ref.watch(sharedPreferencesProvider);
     final saved = prefs.getString(_prefKey);
     if (saved != null && saved.trim().isNotEmpty) {
-      return normalizeServerInput(saved);
+      try {
+        return normalizeServerInput(saved);
+      } on FormatException {
+        // S9: una URL http:// guardada por una versión anterior no se usa en
+        // release (Android la bloquearía); se vuelve a la URL por defecto.
+        return ApiConstants.defaultBaseUrl;
+      }
     }
     return ApiConstants.defaultBaseUrl;
   }
 
-  static String normalizeServerInput(String raw) {
+  /// Normaliza lo que escribe el operario (`192.168.1.7`, `api.porcitech.me`,
+  /// `https://host/api/v1`...) a una URL base completa terminada en `/api/v1`.
+  ///
+  /// Sin esquema se asume `http://` con puerto 8000 cuando el HTTP en claro está
+  /// permitido (debug, API en la LAN) y `https://` en caso contrario.
+  /// Lanza [FormatException] si la URL es `http://` y [permitirHttp] es `false`.
+  static String normalizeServerInput(String raw, {bool? permitirHttp}) {
+    final httpPermitido = permitirHttp ?? ApiConstants.permiteHttpEnClaro;
     var v = raw.trim();
     if (v.isEmpty) return ApiConstants.defaultBaseUrl;
     if (!v.startsWith('http://') && !v.startsWith('https://')) {
-      v = 'http://$v';
+      v = httpPermitido ? 'http://$v' : 'https://$v';
+    }
+    if (!httpPermitido && v.startsWith('http://')) {
+      throw const FormatException(
+        'Esta versión de la app solo se conecta por HTTPS. '
+        'Use la dirección segura del servidor (https://...).',
+      );
     }
     while (v.endsWith('/')) {
       v = v.substring(0, v.length - 1);
@@ -79,6 +98,20 @@ class ApiBaseUrlNotifier extends Notifier<String> {
     return v;
   }
 
+  /// Texto corto del servidor para la UI: `host:puerto` en HTTP y `host` (o
+  /// `host:puerto` si no es el 443) en HTTPS.
+  static String etiquetaServidor(String baseUrl) {
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.host.isEmpty) return baseUrl;
+    if (uri.scheme == 'https') {
+      return uri.hasPort && uri.port != 443
+          ? '${uri.host}:${uri.port}'
+          : uri.host;
+    }
+    return '${uri.host}:${uri.hasPort ? uri.port : 8000}';
+  }
+
+  /// Guarda la URL elegida. Lanza [FormatException] si no está permitida.
   Future<void> setServerUrl(String rawInput) async {
     final normalized = normalizeServerInput(rawInput);
     final prefs = ref.read(sharedPreferencesProvider);
@@ -126,3 +159,18 @@ class OfflineModeNotifier extends Notifier<bool> {
 
 final offlineModeProvider =
     NotifierProvider<OfflineModeNotifier, bool>(OfflineModeNotifier.new);
+
+/// V9: tamaño del marcador ArUco (cm) que se envía en cada foto de visión.
+class TamanoMarcadorNotifier extends Notifier<double> {
+  @override
+  double build() => ref.watch(localCacheServiceProvider).getTamanoMarcadorCm();
+
+  /// Lanza [ArgumentError] si el valor está fuera de (1, 100].
+  Future<void> actualizar(double cm) async {
+    await ref.read(localCacheServiceProvider).setTamanoMarcadorCm(cm);
+    state = cm;
+  }
+}
+
+final tamanoMarcadorProvider =
+    NotifierProvider<TamanoMarcadorNotifier, double>(TamanoMarcadorNotifier.new);

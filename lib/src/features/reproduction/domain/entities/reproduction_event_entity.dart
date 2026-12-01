@@ -39,9 +39,9 @@ class ReproductionServiceEntity extends Equatable {
 
 /// Entidad inmutable que modela el evento de parto de una hembra reproductora.
 class ReproductionEventEntity extends Equatable {
-  final int? id;
+  final String? id;
   final String? uuid;
-  final int porcinoId; // ID de la madre (Cerda)
+  final String porcinoId; // UUID de la madre (servidor o local); '' si no aplica
   final String? hembraUuid;
   final String? hembraArete;
   final String? corralMaternidadCodigo;

@@ -8,20 +8,25 @@ import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/utils/camera_permission_helper.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
+import 'package:uuid/uuid.dart';
 
-/// Pantalla integrada de cálculo de peso por fotografía en tiempo real (`captura_cenital_screen`).
-/// Abre la cámara directamente dentro de la aplicación y admite tomas desde cualquier ángulo
-/// (automático, superior, lateral u oblicuo 3/4).
+/// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
+/// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
+/// toma desde arriba, con el cerdo completo y el lomo de frente a la cámara.
+///
+/// D3 / V11: en modo recolección ([ConfigPesaje.modoRecoleccion]) la foto va a
+/// `/vision` con `persistir=false` y el resultado es solo una referencia: la
+/// pantalla no devuelve ningún peso al registro, que se hace con la báscula.
 class CapturaCenitalScreen extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
-  final void Function(double pesoEstimado) onPesoAplicado;
 
   const CapturaCenitalScreen({
     super.key,
     required this.porcino,
-    required this.onPesoAplicado,
   });
 
   @override
@@ -45,14 +50,6 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
 
   File? _capturedImage;
   IaWeightEstimationResult? _estimationResult;
-  String _selectedAngle = 'auto';
-
-  static const List<({String id, String label})> _angleOptions = [
-    (id: 'auto', label: 'Libre (Auto)'),
-    (id: 'lateral', label: 'Lateral'),
-    (id: 'oblicuo', label: '3/4 Oblicuo'),
-    (id: 'cenital', label: 'Superior'),
-  ];
 
   @override
   void initState() {
@@ -218,7 +215,15 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     }
   }
 
-  Future<void> _analyzeImageFile(File imageFile) async {
+  /// D1: la hora y el `id_local` se fijan al capturar; "Reintentar" tras un
+  /// tiempo de espera agotado reenvía la misma foto con los mismos valores.
+  Future<void> _analyzeImageFile(
+    File imageFile, {
+    DateTime? capturadaEnPrevia,
+    String? idLocalPrevio,
+  }) async {
+    final capturadaEn = capturadaEnPrevia ?? DateTime.now();
+    final idLocal = idLocalPrevio ?? const Uuid().v4();
     setState(() {
       _capturedImage = imageFile;
       _isProcessing = true;
@@ -230,20 +235,36 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           animalUuid: widget.porcino.uuid,
           corralUuid: widget.porcino.corralUuid,
           imageFile: imageFile,
-          persistir: false,
-          anguloVista: _selectedAngle,
+          persistir: ConfigPesaje.pesajeIaPersistir,
+          tiempoCaptura: capturadaEn,
+          idLocal: idLocal,
         );
 
     if (!mounted) return;
 
     if (result == null) {
-      final errMsg = ref.read(weightNotifierProvider).errorMessage ??
+      final state = ref.read(weightNotifierProvider);
+      final errMsg = state.errorMessage ??
           'No se pudo detectar el ejemplar en la fotografía. Intente nuevamente.';
+      final sinRespuesta = state.idLocalPendiente == idLocal;
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(errMsg),
-          backgroundColor: AppColors.alertRedDark,
+          backgroundColor:
+              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
+          duration: Duration(seconds: sinRespuesta ? 12 : 5),
+          action: sinRespuesta
+              ? SnackBarAction(
+                  label: 'Reintentar',
+                  textColor: Colors.white,
+                  onPressed: () => _analyzeImageFile(
+                    imageFile,
+                    capturadaEnPrevia: capturadaEn,
+                    idLocalPrevio: idLocal,
+                  ),
+                )
+              : null,
         ),
       );
       return;
@@ -312,15 +333,6 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     super.dispose();
   }
 
-  String _angleDisplayName(String? raw) {
-    return switch ((raw ?? _selectedAngle).toLowerCase()) {
-      'cenital' => 'Vista superior',
-      'lateral' => 'Vista lateral',
-      'oblicuo' => 'Vista 3/4 oblicua',
-      _ => 'Detección automática',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -334,7 +346,11 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           fontSize: 17,
           fontWeight: FontWeight.w700,
         ),
-        title: Text('Pesaje por Cámara • ${widget.porcino.codigo}'),
+        title: Text(
+          ConfigPesaje.modoRecoleccion
+              ? 'Foto de referencia • ${widget.porcino.codigo}'
+              : 'Pesaje por Cámara • ${widget.porcino.codigo}',
+        ),
         actions: [
           if (_capturedImage == null &&
               _cameraController != null &&
@@ -370,95 +386,57 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
             child: _buildCameraOrPhotoLayer(),
           ),
 
-          // 2. Guías de encuadre universal (válidas para cualquier ángulo)
+          // 2. Guías de encuadre cenital
           if (_capturedImage == null &&
               _cameraController != null &&
               _cameraController!.value.isInitialized)
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  painter: _AnyAngleFramePainter(),
+                  painter: _CenitalFramePainter(),
                 ),
               ),
             ),
 
-          // 3. Selector rápido de ángulo + instrucción clara sin jerga técnica
+          // 3. Instrucción de captura cenital, sin jerga técnica
           Positioned(
             top: 12,
             left: 14,
             right: 14,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 9,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.senaGreen.withValues(alpha: 0.8),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.photo_camera_rounded,
+                    color: AppColors.senaGreen,
+                    size: 20,
                   ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.senaGreen.withValues(alpha: 0.8),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      ConfigPesaje.modoRecoleccion
+                          ? 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. La estimación es solo de referencia: el peso que se guarda es el de la báscula.'
+                          : 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.photo_camera_rounded,
-                        color: AppColors.senaGreen,
-                        size: 20,
-                      ),
-                      SizedBox(width: 9),
-                      Expanded(
-                        child: Text(
-                          'Enfoca al cerdo completo desde cualquier ángulo (superior, lateral o 3/4). Sin señal, la foto queda guardada para sincronizar.',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _angleOptions.map((opt) {
-                      final selected = _selectedAngle == opt.id;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            opt.label,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: selected ? Colors.white : Colors.white70,
-                            ),
-                          ),
-                          selected: selected,
-                          selectedColor: AppColors.senaGreen,
-                          backgroundColor: Colors.black.withValues(alpha: 0.65),
-                          side: BorderSide(
-                            color: selected
-                                ? AppColors.senaGreen
-                                : Colors.white24,
-                          ),
-                          showCheckmark: false,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: _isProcessing
-                              ? null
-                              : (_) => setState(() => _selectedAngle = opt.id),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
@@ -676,7 +654,11 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'PESO ESTIMADO • ${_angleDisplayName(result.anguloVista).toUpperCase()}',
+                              ConfigPesaje.modoRecoleccion
+                                  ? 'REFERENCIA IA • NO SE GUARDA'
+                                  : result.persistido
+                                      ? 'PESO IA REGISTRADO • VISTA CENITAL'
+                                      : 'PESO ESTIMADO • VISTA CENITAL',
                               style: const TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
@@ -704,7 +686,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          'Confianza: ${((result.confianzaIa ?? 0.92) * 100).toInt()}%',
+                          'Confianza: ${textoConfianza(result.confianzaIa)}',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -714,6 +696,39 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Calibración: ${etiquetaMetodoCalibracion(result.metodoCalibracion)}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.slateMuted,
+                    ),
+                  ),
+                  if (result.advertencia != null) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: AppColors.warningOrange,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            result.advertencia!,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.slateDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (result.largoCm != null || result.anchoCm != null) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -725,12 +740,23 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                       ),
                     ),
                   ],
+                  if (ConfigPesaje.modoRecoleccion) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Este valor no se copia al registro: digite el peso que marca la báscula.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.slateDark,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
+                  // D3: ningún peso calculado por IA llega a `/pesajes/manual`.
                   TactileButton(
-                    text: 'Aplicar Peso Estimado al Registro',
-                    icon: Icons.check_rounded,
-                    onPressed: () =>
-                        widget.onPesoAplicado(result.pesoEstimado),
+                    text: 'Volver al Pesaje de Báscula',
+                    icon: Icons.scale_rounded,
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
@@ -805,8 +831,8 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
   }
 }
 
-/// Marco esquineras neutro válido para captura cenital, lateral o 3/4.
-class _AnyAngleFramePainter extends CustomPainter {
+/// Marco de esquinas para encuadrar al cerdo completo en vista cenital.
+class _CenitalFramePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()

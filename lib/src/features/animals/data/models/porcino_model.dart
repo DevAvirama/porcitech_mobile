@@ -1,25 +1,17 @@
 import '../../domain/entities/porcino_entity.dart';
-import 'lote_model.dart';
 
+/// Porcino con identidad UUID en texto (D8).
+///
+/// Formato en caché (`porcitech_cached_animals`, esquema v2): `id` es el UUID del
+/// servidor o un UUID v4 local; `uuid` es el del servidor (`null` si el animal
+/// se creó sin conexión); `corral_id` es el UUID del corral en el servidor y
+/// `lote_id` el id del corral en la app (UUID del servidor o local).
 class PorcinoModel extends PorcinoEntity {
-  /// Registro en memoria que asocia el ID entero de la UI con el UUID real de PostgreSQL.
-  static final Map<int, String> _uuidRegistry = <int, String>{};
-  static final Map<int, String> _corralUuidRegistry = <int, String>{};
+  /// UUID v4 local con el que la cola offline se refiere a este animal.
+  final String? localRef;
 
-  static String? resolveUuid(int id) => _uuidRegistry[id];
-  static String? resolveCorralUuid(int id) => _corralUuidRegistry[id];
-
-  static Map<int, String> get uuidRegistrySnapshot =>
-      Map<int, String>.unmodifiable(_uuidRegistry);
-
-  static void registerUuids({required int id, String? uuid, String? corralUuid}) {
-    if (uuid != null && uuid.isNotEmpty) {
-      _uuidRegistry[id] = uuid;
-    }
-    if (corralUuid != null && corralUuid.isNotEmpty) {
-      _corralUuidRegistry[id] = corralUuid;
-    }
-  }
+  /// ID entero que tenía el animal en el esquema v1 (solo trazabilidad).
+  final int? legacyIntId;
 
   const PorcinoModel({
     required super.id,
@@ -42,7 +34,14 @@ class PorcinoModel extends PorcinoEntity {
     super.diasRetiroRestantes = 0,
     super.fechaFinRetiro,
     super.curvaCrecimiento = const [],
+    this.localRef,
+    this.legacyIntId,
   });
+
+  static String? _textoNoVacio(dynamic raw) {
+    final v = raw?.toString().trim();
+    return (v == null || v.isEmpty) ? null : v;
+  }
 
   static String _formatFase(String rawFase) {
     final lower = rawFase.trim().toLowerCase();
@@ -112,24 +111,16 @@ class PorcinoModel extends PorcinoEntity {
               ]
             : const []);
 
-    String? rawUuid = json['uuid']?.toString().trim();
-    final rawId = json['id'];
-    if (rawId != null && rawId is! int) {
-      final idStr = rawId.toString().trim();
-      if (int.tryParse(idStr) == null && idStr.isNotEmpty) {
-        rawUuid = idStr;
-      }
-    }
-    final int parsedId = LoteModel.parseNumericId(rawId);
-
-    final rawCorralId = (json['corral_id'] ?? json['corralUuid'])?.toString().trim();
-    registerUuids(id: parsedId, uuid: rawUuid, corralUuid: rawCorralId);
-
-    final int parsedLoteId = (rawCorralId != null && rawCorralId.isNotEmpty)
-        ? LoteModel.parseNumericId(rawCorralId)
-        : (json['lote'] is int
-            ? json['lote'] as int
-            : (json['lote_id'] is int ? json['lote_id'] as int : 1));
+    final id = json['id']?.toString().trim() ?? '';
+    // Las respuestas del servidor solo traen `id` (UUID); la caché v2 escribe
+    // siempre `uuid` (null para animales que solo existen en el teléfono).
+    final String? uuid = json.containsKey('uuid')
+        ? _textoNoVacio(json['uuid'])
+        : _textoNoVacio(id);
+    final String? corralUuid =
+        _textoNoVacio(json['corral_id'] ?? json['corralUuid']);
+    final String loteId =
+        corralUuid ?? _textoNoVacio(json['lote_id']) ?? '';
 
     final rawEstado = json['estado']?.toString() ?? '';
     final estadoSanitario = json['estado_sanitario'] as String? ??
@@ -147,16 +138,16 @@ class PorcinoModel extends PorcinoEntity {
         json['codigo_arete'] as String? ?? json['codigo'] as String? ?? 'POR-001';
 
     return PorcinoModel(
-      id: parsedId,
-      uuid: rawUuid,
-      corralUuid: rawCorralId,
+      id: id.isNotEmpty ? id : (uuid ?? ''),
+      uuid: uuid,
+      corralUuid: corralUuid,
       codigo: codigoArete,
       codigoQr: json['codigo_qr'] as String? ?? 'QR-$codigoArete',
       nombreAlias: json['nombre_alias'] as String?,
       raza: json['raza'] as String? ?? 'Landrace',
       sexo: _formatSexo(json['sexo']?.toString() ?? 'Hembra'),
       fechaNacimiento: fechaNac,
-      loteId: parsedLoteId,
+      loteId: loteId,
       loteNombre: json['corral_codigo'] as String? ??
           json['lote_nombre'] as String? ??
           'Sin corral asignado',
@@ -173,13 +164,17 @@ class PorcinoModel extends PorcinoEntity {
           ? DateTime.tryParse(json['fecha_fin_retiro'].toString())
           : null,
       curvaCrecimiento: curvaFinal,
+      localRef: _textoNoVacio(json['local_ref']),
+      legacyIntId: (json['legacy_int_id'] as num?)?.toInt(),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
-      'id': uuid ?? id,
+      'id': id,
       'uuid': uuid,
+      'local_ref': ?localRef,
+      'legacy_int_id': ?legacyIntId,
       'corral_id': corralUuid,
       'codigo_arete': codigo,
       'codigo': codigo,
@@ -188,7 +183,7 @@ class PorcinoModel extends PorcinoEntity {
       'raza': raza,
       'sexo': sexo,
       'fecha_nacimiento': fechaNacimiento.toIso8601String().split('T').first,
-      'lote': loteId,
+      'lote_id': loteId,
       'lote_nombre': loteNombre,
       'corral_codigo': loteNombre,
       'peso_actual_kg': pesoActual,

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  S9 (M-15): política de red SOLO para builds debug.
+  Permite HTTP en claro hacia la API de desarrollo en la LAN
+  (p. ej. http://192.168.1.7:8000, emulador 10.0.2.2). Nunca se empaqueta en release.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
