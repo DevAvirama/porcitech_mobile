@@ -116,9 +116,8 @@ class _RegistrarPesajePorcitechState
     );
   }
 
-  /// Límites del servidor (D7); mientras cargan o sin red, el respaldo local.
-  LimitesPesaje get _limites =>
-      ref.read(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+  /// Límites del servidor (D7 / V11); mientras cargan o sin red, la caché o el respaldo local.
+  LimitesPesaje get _limites => ref.read(limitesPesajeEfectivosProvider);
 
   static String _kg(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
@@ -208,9 +207,8 @@ class _RegistrarPesajePorcitechState
   Widget build(BuildContext context) {
     final weightState = ref.watch(weightNotifierProvider);
     final pendiente = _pesajePendiente;
-    // Descarga (o lee de caché) los límites al abrir la pantalla.
-    final limites =
-        ref.watch(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+    // Descarga (o lee de caché) los límites y flags al abrir la pantalla.
+    final limites = ref.watch(limitesPesajeEfectivosProvider);
     final gdp = _gdpCalculada;
     final clasificacion =
         ZootechnicalConstants.clasificarDesempenoGdp(gdp, _porcino.fase);
@@ -239,7 +237,9 @@ class _RegistrarPesajePorcitechState
           ),
           IconButton(
             icon: const Icon(Icons.camera_alt_outlined, color: AppColors.senaGreen),
-            tooltip: 'Foto de referencia (IA)',
+            tooltip: limites.modoRecoleccion
+                ? 'Foto de referencia (IA)'
+                : 'Pesaje por cámara (IA)',
             onPressed: () => widget.onOpenCapturaIa(_porcino),
           ),
         ],
@@ -449,9 +449,14 @@ class _RegistrarPesajePorcitechState
 
             OutlinedButton.icon(
               icon: const Icon(Icons.center_focus_strong_rounded, color: AppColors.senaBlue),
-              label: const Text(
-                'Tomar Foto de Referencia (Visión IA)',
-                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.senaBlue),
+              label: Text(
+                limites.modoRecoleccion
+                    ? 'Tomar Foto de Referencia (Visión IA)'
+                    : 'Pesaje por Cámara Cenital (Visión IA)',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.senaBlue,
+                ),
               ),
               onPressed: () => widget.onOpenCapturaIa(_porcino),
             ),

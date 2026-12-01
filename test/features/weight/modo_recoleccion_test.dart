@@ -14,7 +14,6 @@ import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_en
 import 'package:porcitech_mobile/src/features/animals/presentation/controllers/animals_controller.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/repositories/weight_repository_impl.dart';
-import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
@@ -29,9 +28,9 @@ import '../../helpers/dio_falso.dart';
 void main() {
   const animal = '0a1b2c3d-2222-4222-8222-222222222222';
 
-  test('la flag MOVIL_PESAJE_IA_PERSISTIR está apagada: modo recolección', () {
-    expect(ConfigPesaje.pesajeIaPersistir, isFalse);
-    expect(ConfigPesaje.modoRecoleccion, isTrue);
+  test('el respaldo seguro de LimitesPesaje mantiene movil_pesaje_ia_persistir en false', () {
+    expect(LimitesPesaje.respaldo.movilPesajeIaPersistir, isFalse);
+    expect(LimitesPesaje.respaldo.modoRecoleccion, isTrue);
   });
 
   group('foto de referencia (persistir=false)', () {
@@ -60,7 +59,7 @@ void main() {
           porcinoId: animal,
           animalUuid: animal,
           imagenCenital: foto,
-          persistir: ConfigPesaje.pesajeIaPersistir,
+          persistir: LimitesPesaje.respaldo.movilPesajeIaPersistir,
         );
 
     test('solo va a /vision con persistir=false: nada por /manual', () async {
@@ -131,7 +130,7 @@ void main() {
       final r = await repoCon(adaptador).estimarPesoPorIa(
         porcinoId: refLocal,
         imagenCenital: foto,
-        persistir: ConfigPesaje.pesajeIaPersistir,
+        persistir: LimitesPesaje.respaldo.movilPesajeIaPersistir,
       );
       expect(r.isRight(), isTrue);
       expect(camposFormulario(adaptador.peticiones.single).containsKey('id_cerdo'), isFalse);
@@ -347,7 +346,9 @@ class _RepoEspia implements WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double? tamanoMarcadorCm,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     fotos.add(persistir);
     return const Left(UnexpectedFailure('no se espera'));

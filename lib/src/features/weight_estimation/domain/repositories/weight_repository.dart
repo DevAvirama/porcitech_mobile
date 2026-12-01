@@ -32,6 +32,8 @@ abstract class WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double? tamanoMarcadorCm,
     String? idLocal,
+    bool referenciasResueltas = false,
   });
 }
