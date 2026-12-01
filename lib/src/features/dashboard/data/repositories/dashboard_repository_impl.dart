@@ -119,14 +119,14 @@ class DashboardRepositoryImpl implements DashboardRepository {
       DashboardSummaryModel(
         totalPorcinos: animalsList.length,
         totalCorralesActivos: lotesList.length,
-        pesoPromedioGranjaKg: pesoCount > 0 ? sumPeso / pesoCount : 0.0,
+        pesoPromedioGranjaKg: pesoCount > 0 ? sumPeso / pesoCount : null,
         alertasSanitarias: activeWithdrawals ?? 0,
         alertasInventarioStock: 0,
         tasaOcupacionPorcentaje: 0.0,
         porcinosEnCeba: ceba,
         hembrasGestacion: activeGestations ?? gest,
         partosMes: monthFarrowings ?? 0,
-        gdpPromedioGramoDia: 0.0,
+        gdpPromedioGramoDia: null,
         registrosPendientesSync: pendingCount,
       ),
     );
