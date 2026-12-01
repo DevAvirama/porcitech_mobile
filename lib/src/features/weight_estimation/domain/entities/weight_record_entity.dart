@@ -34,6 +34,8 @@ class IaWeightEstimationResult extends Equatable {
   final String? imagenAnotadaBase64;
   final String? anguloVista;
   final bool persistido;
+  final String? idRegistroPersistido;
+  final double? pesoActualKg;
 
   /// V9: cómo se obtuvo la escala (`aruco_en_vivo`, `fabrica_cenital`, …).
   final String? metodoCalibracion;
@@ -57,6 +59,8 @@ class IaWeightEstimationResult extends Equatable {
     this.imagenAnotadaBase64,
     this.anguloVista,
     this.persistido = false,
+    this.idRegistroPersistido,
+    this.pesoActualKg,
     this.metodoCalibracion,
     this.advertencia,
     this.reintento = false,
@@ -76,6 +80,8 @@ class IaWeightEstimationResult extends Equatable {
         imagenAnotadaBase64,
         anguloVista,
         persistido,
+        idRegistroPersistido,
+        pesoActualKg,
         metodoCalibracion,
         advertencia,
         reintento,

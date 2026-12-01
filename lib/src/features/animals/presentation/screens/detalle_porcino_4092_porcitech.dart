@@ -29,11 +29,19 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final historialAsync = ref.watch(historialPesajesProvider(porcino));
-    final curvaItems = historialAsync.asData?.value ?? porcino.curvaCrecimiento;
+    final listaPorcinos = ref.watch(animalsNotifierProvider).porcinos;
+    final vigente = listaPorcinos.cast<PorcinoEntity?>().firstWhere(
+          (p) =>
+              p?.id == porcino.id ||
+              (porcino.uuid != null && p?.uuid == porcino.uuid),
+          orElse: () => null,
+        ) ??
+        porcino;
+    final historialAsync = ref.watch(historialPesajesProvider(vigente));
+    final curvaItems = historialAsync.asData?.value ?? vigente.curvaCrecimiento;
     final gdpClasificacion = ZootechnicalConstants.clasificarDesempenoGdp(
-      porcino.gdpActualGramoDia,
-      porcino.fase,
+      vigente.gdpActualGramoDia,
+      vigente.fase,
     );
 
     return Scaffold(
@@ -45,7 +53,7 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Expediente ${porcino.codigo}',
+                'Expediente ${vigente.codigo}',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -92,7 +100,7 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              porcino.codigo,
+                              vigente.codigo,
                               style: const TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w900,
@@ -100,12 +108,12 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                                 letterSpacing: -0.5,
                               ),
                             ),
-                            StatusBadge.fromStatus(porcino.estadoSanitario),
+                            StatusBadge.fromStatus(vigente.estadoSanitario),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${porcino.raza} • ${porcino.sexo}',
+                          '${vigente.raza} • ${vigente.sexo}',
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -114,7 +122,7 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${porcino.loteNombre} • Nacimiento: ${DateFormat('dd/MM/yyyy').format(porcino.fechaNacimiento)}',
+                          '${vigente.loteNombre} • Nacimiento: ${DateFormat('dd/MM/yyyy').format(vigente.fechaNacimiento)}',
                           style: const TextStyle(
                             fontSize: 12,
                             color: AppColors.slateMuted,
@@ -129,12 +137,12 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
             const SizedBox(height: 16),
 
             // --- Aviso Crítico de Tiempo de Retiro Sanitario si aplica ---
-            if (porcino.tieneRetiroFarmacologicoActivo && porcino.medicacionActiva != null) ...[
+            if (vigente.tieneRetiroFarmacologicoActivo && vigente.medicacionActiva != null) ...[
               WithdrawalAlertBanner(
-                medicamento: porcino.medicacionActiva!,
-                diasRestantes: porcino.diasRetiroRestantes,
-                fechaFinRetiro: porcino.fechaFinRetiro ??
-                    DateTime.now().add(Duration(days: porcino.diasRetiroRestantes)),
+                medicamento: vigente.medicacionActiva!,
+                diasRestantes: vigente.diasRetiroRestantes,
+                fechaFinRetiro: vigente.fechaFinRetiro ??
+                    DateTime.now().add(Duration(days: vigente.diasRetiroRestantes)),
               ),
               const SizedBox(height: 16),
             ],
@@ -154,7 +162,7 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                 Expanded(
                   child: _buildMetricTile(
                     title: 'Peso Actual',
-                    value: '${porcino.pesoActual} kg',
+                    value: '${vigente.pesoActual} kg',
                     subtitle: 'Último control',
                     icon: Icons.scale_rounded,
                     accentColor: AppColors.primary,
@@ -164,8 +172,8 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                 Expanded(
                   child: _buildMetricTile(
                     title: 'Edad Total',
-                    value: '${porcino.edadEnDias} d',
-                    subtitle: '${(porcino.edadEnDias / 30.4).toStringAsFixed(1)} meses',
+                    value: '${vigente.edadEnDias} d',
+                    subtitle: '${(vigente.edadEnDias / 30.4).toStringAsFixed(1)} meses',
                     icon: Icons.calendar_today_rounded,
                     accentColor: AppColors.secondary,
                   ),
@@ -178,7 +186,7 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                 Expanded(
                   child: _buildMetricTile(
                     title: 'GDP Actual',
-                    value: '+${porcino.gdpActualGramoDia.toInt()} g/d',
+                    value: '+${vigente.gdpActualGramoDia.toInt()} g/d',
                     subtitle: gdpClasificacion,
                     icon: Icons.trending_up_rounded,
                     accentColor: AppColors.primaryBright,
@@ -187,8 +195,8 @@ class DetallePorcino4092Porcitech extends ConsumerWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _buildMetricTile(
-                    title: 'Días en ${porcino.fase}',
-                    value: '${porcino.diasEnFase} días',
+                    title: 'Días en ${vigente.fase}',
+                    value: '${vigente.diasEnFase} días',
                     subtitle: 'Lote actual',
                     icon: Icons.timelapse_rounded,
                     accentColor: AppColors.slateHeading,

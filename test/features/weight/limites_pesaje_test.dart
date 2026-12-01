@@ -30,6 +30,7 @@ void main() {
     pesoMaxKg: 350.0,
     margenFuturoCapturaMin: 10,
     zonaHorariaGranja: 'America/Bogota',
+    movilPesajeIaPersistir: true,
   );
 
   late LocalCacheService cache;
@@ -44,25 +45,35 @@ void main() {
   });
 
   group('LimitesPesaje', () {
-    test('lee la respuesta del servidor y rechaza respuestas inválidas', () {
+    test('lee la respuesta del servidor (incluida movil_pesaje_ia_persistir) y rechaza respuestas inválidas', () {
       expect(
         LimitesPesaje.fromJson({
           'peso_min_kg': 1,
           'peso_max_kg': 350,
           'margen_futuro_captura_min': 10,
           'zona_horaria_granja': 'America/Bogota',
+          'movil_pesaje_ia_persistir': true,
         }),
         servidor,
+      );
+      expect(
+        LimitesPesaje.fromJson({
+          'peso_min_kg': 1,
+          'peso_max_kg': 350,
+        })?.movilPesajeIaPersistir,
+        isFalse,
       );
       expect(LimitesPesaje.fromJson(null), isNull);
       expect(LimitesPesaje.fromJson({'peso_min_kg': 10, 'peso_max_kg': 5}), isNull);
       expect(LimitesPesaje.fromJson({'peso_max_kg': 5}), isNull);
     });
 
-    test('el rango es cerrado como peso_en_rango del backend', () {
+    test('el rango es cerrado como peso_en_rango del backend y respaldo tiene movil_pesaje_ia_persistir=false', () {
       const r = LimitesPesaje.respaldo;
       expect(r.pesoMinKg, 0.5);
       expect(r.pesoMaxKg, 500.0);
+      expect(r.movilPesajeIaPersistir, isFalse);
+      expect(r.modoRecoleccion, isTrue);
       expect(r.admite(0.5), isTrue);
       expect(r.admite(500.0), isTrue);
       expect(r.admite(0.49), isFalse);
@@ -72,12 +83,21 @@ void main() {
   });
 
   group('obtenerLimitesPesaje', () {
-    test('con red descarga y guarda en caché; sin red usa la caché', () async {
+    test('con red descarga y guarda en caché junto a movil_pesaje_ia_persistir; sin red usa la caché', () async {
       remoto.limites = servidor;
-      expect(await repo.obtenerLimitesPesaje(), servidor);
+      final descargado = await repo.obtenerLimitesPesaje();
+      expect(descargado, servidor);
+      expect(descargado.movilPesajeIaPersistir, isTrue);
+
+      final rawCache = cache.getCachedJson(cache.keyLimitesPesaje) as Map<String, dynamic>;
+      expect(rawCache['peso_min_kg'], 1.0);
+      expect(rawCache['peso_max_kg'], 350.0);
+      expect(rawCache['movil_pesaje_ia_persistir'], isTrue);
 
       remoto.limites = null; // el servidor deja de responder
-      expect(await repo.obtenerLimitesPesaje(), servidor);
+      final desdeCache = await repo.obtenerLimitesPesaje();
+      expect(desdeCache, servidor);
+      expect(desdeCache.movilPesajeIaPersistir, isTrue);
       expect(remoto.llamadas, 2);
     });
 

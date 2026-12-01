@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:porcitech_mobile/src/core/constants/zootechnical_constants.dart';
+import 'package:porcitech_mobile/src/core/di/core_providers.dart';
 import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/widgets/brand_mark.dart';
 import 'package:porcitech_mobile/src/core/widgets/giant_numeric_keypad.dart';
@@ -37,12 +38,23 @@ class RegistrarPesajePorcitech extends ConsumerStatefulWidget {
       _RegistrarPesajePorcitechState();
 }
 
+typedef _PesajeManual = ({
+  String porcinoId,
+  String codigo,
+  String? animalUuid,
+  String? corralUuid,
+  double peso,
+  DateTime fecha,
+  String idLocal,
+});
+
 class _RegistrarPesajePorcitechState
     extends ConsumerState<RegistrarPesajePorcitech> {
   late PorcinoEntity _porcino;
   late String _inputWeight;
   late double _pesoAnterior;
   late final DateTime _fechaAnterior;
+  _PesajeManual? _pesajePendiente;
 
   @override
   void initState() {
@@ -104,14 +116,19 @@ class _RegistrarPesajePorcitechState
     );
   }
 
-  /// Límites del servidor (D7); mientras cargan o sin red, el respaldo local.
-  LimitesPesaje get _limites =>
-      ref.read(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+  /// Límites del servidor (D7 / V11); mientras cargan o sin red, la caché o el respaldo local.
+  LimitesPesaje get _limites => ref.read(limitesPesajeEfectivosProvider);
 
   static String _kg(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
 
   Future<void> _handleConfirmarPesaje() async {
+    final pendiente = _pesajePendiente;
+    if (pendiente != null) {
+      await _enviarPesaje(pendiente);
+      return;
+    }
+
     final pesoFinal = _currentParsedWeight;
     final limites = _limites;
     if (!limites.admite(pesoFinal)) {
@@ -127,58 +144,58 @@ class _RegistrarPesajePorcitechState
       return;
     }
 
-    // D1: el `id_local` y la hora se fijan al confirmar; "Reintentar" los reusa.
-    await _enviarPesaje(
+    final cache = ref.read(localCacheServiceProvider);
+    await _enviarPesaje((
+      porcinoId: _porcino.id,
+      codigo: _porcino.codigo,
+      animalUuid: _porcino.uuid ?? cache.resolverUuidServidorAnimal(_porcino.id),
+      corralUuid:
+          _porcino.corralUuid ?? cache.resolverCorralUuidDeAnimal(_porcino.id),
       peso: pesoFinal,
       fecha: DateTime.now(),
       idLocal: const Uuid().v4(),
-    );
+    ));
   }
 
-  Future<void> _enviarPesaje({
-    required double peso,
-    required DateTime fecha,
-    required String idLocal,
-  }) async {
+  Future<void> _enviarPesaje(_PesajeManual pesaje) async {
+    if (ref.read(weightNotifierProvider).isLoading) return;
     final success = await ref.read(weightNotifierProvider.notifier).registrarPesaje(
-          porcinoId: _porcino.id,
-          animalUuid: _porcino.uuid,
-          corralUuid: _porcino.corralUuid,
-          peso: peso,
-          fecha: fecha,
+          porcinoId: pesaje.porcinoId,
+          animalUuid: pesaje.animalUuid,
+          corralUuid: pesaje.corralUuid,
+          peso: pesaje.peso,
+          fecha: pesaje.fecha,
           tipo: 'manual',
-          idLocal: idLocal,
+          idLocal: pesaje.idLocal,
+          referenciasResueltas: true,
         );
 
     if (!mounted) return;
     if (!success) {
       final state = ref.read(weightNotifierProvider);
-      final sinRespuesta = state.idLocalPendiente == idLocal;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            state.errorMessage ?? 'No se pudo guardar el pesaje. Intente nuevamente.',
+      if (state.idLocalPendiente == pesaje.idLocal) {
+        setState(() => _pesajePendiente = pesaje);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              state.errorMessage ?? 'No se pudo guardar el pesaje. Intente nuevamente.',
+            ),
+            backgroundColor: AppColors.alertRedDark,
           ),
-          backgroundColor:
-              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
-          duration: Duration(seconds: sinRespuesta ? 12 : 5),
-          action: sinRespuesta
-              ? SnackBarAction(
-                  label: 'Reintentar',
-                  textColor: Colors.white,
-                  onPressed: () =>
-                      _enviarPesaje(peso: peso, fecha: fecha, idLocal: idLocal),
-                )
-              : null,
-        ),
-      );
+        );
+      }
       return;
     }
 
+    setState(() {
+      _pesajePendiente = null;
+      _inputWeight = '0';
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Pesaje de ${peso.toStringAsFixed(1)} kg guardado para ${_porcino.codigo}',
+          'Pesaje de ${pesaje.peso.toStringAsFixed(1)} kg guardado para ${pesaje.codigo}',
         ),
         backgroundColor: AppColors.senaGreen,
       ),
@@ -189,9 +206,9 @@ class _RegistrarPesajePorcitechState
   @override
   Widget build(BuildContext context) {
     final weightState = ref.watch(weightNotifierProvider);
-    // Descarga (o lee de caché) los límites al abrir la pantalla.
-    final limites =
-        ref.watch(limitesPesajeProvider).asData?.value ?? LimitesPesaje.respaldo;
+    final pendiente = _pesajePendiente;
+    // Descarga (o lee de caché) los límites y flags al abrir la pantalla.
+    final limites = ref.watch(limitesPesajeEfectivosProvider);
     final gdp = _gdpCalculada;
     final clasificacion =
         ZootechnicalConstants.clasificarDesempenoGdp(gdp, _porcino.fase);
@@ -220,7 +237,9 @@ class _RegistrarPesajePorcitechState
           ),
           IconButton(
             icon: const Icon(Icons.camera_alt_outlined, color: AppColors.senaGreen),
-            tooltip: 'Foto de referencia (IA)',
+            tooltip: limites.modoRecoleccion
+                ? 'Foto de referencia (IA)'
+                : 'Pesaje por cámara (IA)',
             onPressed: () => widget.onOpenCapturaIa(_porcino),
           ),
         ],
@@ -385,6 +404,40 @@ class _RegistrarPesajePorcitechState
             ),
             const SizedBox(height: 20),
 
+            if (pendiente != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sin respuesta para ${pendiente.codigo} '
+                        '(${pendiente.peso.toStringAsFixed(1)} kg). '
+                        'Puede que el servidor ya lo haya guardado. Confirmar o '
+                        'reintentar vuelve a enviar ese mismo pesaje.',
+                      ),
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: weightState.isLoading
+                                ? null
+                                : () => _enviarPesaje(pendiente),
+                            child: const Text('Reintentar'),
+                          ),
+                          TextButton(
+                            onPressed: weightState.isLoading
+                                ? null
+                                : () => setState(() => _pesajePendiente = null),
+                            child: const Text('Cancelar reintento'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
             // --- BOTÓN CONFIRMAR PESAJE ---
             TactileButton(
               text: 'Confirmar y Guardar Pesaje',
@@ -396,9 +449,14 @@ class _RegistrarPesajePorcitechState
 
             OutlinedButton.icon(
               icon: const Icon(Icons.center_focus_strong_rounded, color: AppColors.senaBlue),
-              label: const Text(
-                'Tomar Foto de Referencia (Visión IA)',
-                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.senaBlue),
+              label: Text(
+                limites.modoRecoleccion
+                    ? 'Tomar Foto de Referencia (Visión IA)'
+                    : 'Pesaje por Cámara Cenital (Visión IA)',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.senaBlue,
+                ),
               ),
               onPressed: () => widget.onOpenCapturaIa(_porcino),
             ),

@@ -42,6 +42,8 @@ const Map<String, String> _guiasPorCodigo = {
   'tiempo_captura_futuro':
       'La hora de la foto está en el futuro: revisa la fecha y hora del celular.',
   'pesaje_anulado': 'Ese pesaje fue anulado y no se vuelve a registrar.',
+  'persistencia_ia_deshabilitada':
+      'El guardado de estimaciones por IA está deshabilitado en el servidor.',
 };
 
 String? guiaParaCodigo(String? codigo) =>

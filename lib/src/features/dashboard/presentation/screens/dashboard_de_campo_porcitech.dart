@@ -36,6 +36,8 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
     final authState = ref.watch(authNotifierProvider);
     final isOffline = ref.watch(offlineModeProvider);
     final summary = dashboardState.summary;
+    final gdpGramoDia = summary?.gdpPromedioGramoDia;
+    final pesoPromedioKg = summary?.pesoPromedioGranjaKg;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -395,10 +397,12 @@ class DashboardDeCampoPorcitech extends ConsumerWidget {
                     Expanded(
                       child: _buildMetricCard(
                         title: 'GDP / Peso Prom.',
-                        value:
-                            '+${(summary?.gdpPromedioGramoDia ?? 820).toStringAsFixed(0)} g/día',
-                        subtitle:
-                            'Prom. granja: ${(summary?.pesoPromedioGranjaKg ?? 0).toStringAsFixed(1)} kg',
+                        value: gdpGramoDia == null
+                            ? '—'
+                            : '${gdpGramoDia.toStringAsFixed(0)} g/día',
+                        subtitle: pesoPromedioKg == null
+                            ? 'Prom. granja: Sin pesajes'
+                            : 'Prom. granja: ${pesoPromedioKg.toStringAsFixed(1)} kg',
                         icon: Icons.trending_up_rounded,
                         accentColor: AppColors.secondary,
                         bgColor: Colors.white,

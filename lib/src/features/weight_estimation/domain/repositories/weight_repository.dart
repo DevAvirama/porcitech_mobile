@@ -11,6 +11,8 @@ abstract class WeightRepository {
 
   /// `corralUuid` es opcional (D7-BE): el servidor usa el corral del animal;
   /// solo se envía cuando la app lo conoce.
+  /// Con [referenciasResueltas], se conservan los valores de la operación
+  /// original, incluso si se omitió el corral.
   Future<Either<Failure, WeightRecordEntity>> registrarPesaje({
     required String porcinoId,
     String? animalUuid,
@@ -20,6 +22,7 @@ abstract class WeightRepository {
     required String tipo,
     String? observaciones,
     String? idLocal,
+    bool referenciasResueltas = false,
   });
 
   Future<Either<Failure, IaWeightEstimationResult>> estimarPesoPorIa({
@@ -29,6 +32,8 @@ abstract class WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double? tamanoMarcadorCm,
     String? idLocal,
+    bool referenciasResueltas = false,
   });
 }

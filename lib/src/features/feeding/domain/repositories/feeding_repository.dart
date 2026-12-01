@@ -6,7 +6,7 @@ abstract class FeedingRepository {
   Future<Either<Failure, List<FeedingRationEntity>>> getRaciones({int limite = 40});
   Future<Either<Failure, List<InventoryItemEntity>>> getInventarioItems();
   Future<Either<Failure, FeedingRationEntity>> registrarRacion({
-    required String corralUuid,
+    required String corralId,
     required String corralCodigo,
     required String alimentoItemId,
     required String alimentoNombre,

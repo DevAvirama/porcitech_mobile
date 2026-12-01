@@ -11,9 +11,9 @@ import 'package:porcitech_mobile/src/core/errors/failures.dart';
 import 'package:porcitech_mobile/src/core/storage/local_cache_service.dart';
 import 'package:porcitech_mobile/src/features/animals/data/models/porcino_model.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
+import 'package:porcitech_mobile/src/features/animals/presentation/controllers/animals_controller.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/datasources/weight_remote_datasource.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/data/repositories/weight_repository_impl.dart';
-import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/repositories/weight_repository.dart';
@@ -28,9 +28,9 @@ import '../../helpers/dio_falso.dart';
 void main() {
   const animal = '0a1b2c3d-2222-4222-8222-222222222222';
 
-  test('la flag MOVIL_PESAJE_IA_PERSISTIR está apagada: modo recolección', () {
-    expect(ConfigPesaje.pesajeIaPersistir, isFalse);
-    expect(ConfigPesaje.modoRecoleccion, isTrue);
+  test('el respaldo seguro de LimitesPesaje mantiene movil_pesaje_ia_persistir en false', () {
+    expect(LimitesPesaje.respaldo.movilPesajeIaPersistir, isFalse);
+    expect(LimitesPesaje.respaldo.modoRecoleccion, isTrue);
   });
 
   group('foto de referencia (persistir=false)', () {
@@ -59,7 +59,7 @@ void main() {
           porcinoId: animal,
           animalUuid: animal,
           imagenCenital: foto,
-          persistir: ConfigPesaje.pesajeIaPersistir,
+          persistir: LimitesPesaje.respaldo.movilPesajeIaPersistir,
         );
 
     test('solo va a /vision con persistir=false: nada por /manual', () async {
@@ -130,7 +130,7 @@ void main() {
       final r = await repoCon(adaptador).estimarPesoPorIa(
         porcinoId: refLocal,
         imagenCenital: foto,
-        persistir: ConfigPesaje.pesajeIaPersistir,
+        persistir: LimitesPesaje.respaldo.movilPesajeIaPersistir,
       );
       expect(r.isRight(), isTrue);
       expect(camposFormulario(adaptador.peticiones.single).containsKey('id_cerdo'), isFalse);
@@ -147,6 +147,7 @@ void main() {
       id: animal,
       uuid: animal,
       codigo: 'POR-001',
+      corralUuid: '09f46644-0e55-43bf-ad91-3fe894812594',
       raza: 'Landrace',
       sexo: 'Hembra',
       fechaNacimiento: DateTime(2026, 6, 1),
@@ -155,6 +156,23 @@ void main() {
       pesoActual: 60,
       estadoSanitario: 'Sano',
       fase: 'Ceba',
+      gdpActualGramoDia: 800,
+      diasEnFase: 30,
+    );
+
+    final otroPorcino = PorcinoEntity(
+      id: 'e25a4e26-67ab-4e99-999d-af0e7fb1b50a',
+      uuid: 'e25a4e26-67ab-4e99-999d-af0e7fb1b50a',
+      corralUuid: '573632d6-e092-48d4-a594-48361cd3782d',
+      codigo: 'POR-002',
+      raza: porcino.raza,
+      sexo: porcino.sexo,
+      fechaNacimiento: porcino.fechaNacimiento,
+      loteId: '',
+      loteNombre: 'Corral 2',
+      pesoActual: 58,
+      estadoSanitario: porcino.estadoSanitario,
+      fase: porcino.fase,
       gdpActualGramoDia: 800,
       diasEnFase: 30,
     );
@@ -174,6 +192,9 @@ void main() {
           overrides: [
             sharedPreferencesProvider.overrideWithValue(prefs),
             weightRepositoryProvider.overrideWithValue(repo),
+            animalsNotifierProvider.overrideWith(
+              () => _CatalogoPrueba([porcino, otroPorcino]),
+            ),
           ],
           child: MaterialApp(
             home: RegistrarPesajePorcitech(
@@ -212,6 +233,47 @@ void main() {
       expect(guardados, 1);
     });
 
+    for (final accion in ['Reintentar', 'Confirmar y Guardar Pesaje']) {
+      testWidgets('$accion reenvía el pesaje original tras cambiar de animal',
+          (tester) async {
+        await abrir(tester);
+        repo.timeoutSiguiente = true;
+        for (final d in ['7', '2']) {
+          await tocar(tester, find.text(d).last);
+        }
+        await tocar(tester, find.text('Confirmar y Guardar Pesaje'));
+        final original = repo.pesajes.single;
+        expect(original.porcinoId, porcino.id);
+        expect(original.idLocal, isNotNull);
+        expect(guardados, 0);
+
+        await tocar(tester, find.byTooltip('Cambiar Porcino'));
+        await tocar(tester, find.text(otroPorcino.codigo));
+        expect(find.text('Pesaje • POR-002'), findsOneWidget);
+        await tocar(tester, find.text('5').last);
+
+        await tocar(tester, find.text(accion));
+        expect(repo.pesajes, [original, original]);
+        expect(guardados, 1);
+      });
+    }
+
+    testWidgets('cancelar el reintento permite confirmar otro registro',
+        (tester) async {
+      await abrir(tester);
+      repo.timeoutSiguiente = true;
+      await tocar(tester, find.text('7').last);
+      await tocar(tester, find.text('Confirmar y Guardar Pesaje'));
+      await tocar(tester, find.text('Cancelar reintento'));
+      await tocar(tester, find.byTooltip('Cambiar Porcino'));
+      await tocar(tester, find.text(otroPorcino.codigo));
+      await tocar(tester, find.text('Confirmar y Guardar Pesaje'));
+
+      expect(repo.pesajes, hasLength(2));
+      expect(repo.pesajes.last.porcinoId, otroPorcino.id);
+      expect(repo.pesajes.last.idLocal, isNot(repo.pesajes.first.idLocal));
+    });
+
     testWidgets('la foto de referencia abre la cámara sin devolver un peso', (tester) async {
       await abrir(tester);
       await tocar(tester, find.text('Tomar Foto de Referencia (Visión IA)'));
@@ -221,8 +283,27 @@ void main() {
   });
 }
 
+class _CatalogoPrueba extends AnimalsNotifier {
+  _CatalogoPrueba(this.porcinos);
+
+  final List<PorcinoEntity> porcinos;
+
+  @override
+  AnimalsListState build() => AnimalsListState(porcinos: porcinos);
+}
+
 class _RepoEspia implements WeightRepository {
-  final List<({double peso, String tipo, String? idLocal})> pesajes = [];
+  bool timeoutSiguiente = false;
+  final List<({
+    String porcinoId,
+    String? animalUuid,
+    String? corralUuid,
+    double peso,
+    DateTime fecha,
+    String tipo,
+    String? observaciones,
+    String? idLocal,
+  })> pesajes = [];
   final List<bool> fotos = [];
 
   @override
@@ -238,8 +319,22 @@ class _RepoEspia implements WeightRepository {
     required String tipo,
     String? observaciones,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
-    pesajes.add((peso: peso, tipo: tipo, idLocal: idLocal));
+    pesajes.add((
+      porcinoId: porcinoId,
+      animalUuid: animalUuid,
+      corralUuid: corralUuid,
+      peso: peso,
+      fecha: fecha,
+      tipo: tipo,
+      observaciones: observaciones,
+      idLocal: idLocal,
+    ));
+    if (timeoutSiguiente) {
+      timeoutSiguiente = false;
+      return Left(RespuestaPendienteFailure('Sin respuesta', idLocal!));
+    }
     return Right(WeightRecordEntity(porcinoId: porcinoId, peso: peso, fecha: fecha, tipo: tipo));
   }
 
@@ -251,7 +346,9 @@ class _RepoEspia implements WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double? tamanoMarcadorCm,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     fotos.add(persistir);
     return const Left(UnexpectedFailure('no se espera'));

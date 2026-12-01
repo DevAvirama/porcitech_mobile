@@ -8,25 +8,29 @@ import 'package:porcitech_mobile/src/core/theme/app_colors.dart';
 import 'package:porcitech_mobile/src/core/utils/camera_permission_helper.dart';
 import 'package:porcitech_mobile/src/core/widgets/tactile_button.dart';
 import 'package:porcitech_mobile/src/features/animals/domain/entities/porcino_entity.dart';
-import 'package:porcitech_mobile/src/features/weight_estimation/domain/config_pesaje.dart';
+import 'package:porcitech_mobile/src/features/animals/presentation/controllers/animals_controller.dart';
+import 'package:porcitech_mobile/src/features/sync/presentation/controllers/sync_controller.dart';
+import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/limites_pesaje.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/domain/entities/weight_record_entity.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/controllers/weight_controller.dart';
 import 'package:porcitech_mobile/src/features/weight_estimation/presentation/utils/vision_textos.dart';
-import 'package:uuid/uuid.dart';
 
 /// Pantalla integrada de cálculo de peso por fotografía (`captura_cenital_screen`).
 /// Abre la cámara dentro de la aplicación. Solo vista cenital (V6): la foto se
 /// toma desde arriba, con el cerdo completo y el lomo de frente a la cámara.
 ///
-/// D3 / V11: en modo recolección ([ConfigPesaje.modoRecoleccion]) la foto va a
-/// `/vision` con `persistir=false` y el resultado es solo una referencia: la
-/// pantalla no devuelve ningún peso al registro, que se hace con la báscula.
+/// D3 / V11: según `movil_pesaje_ia_persistir` en `/pesajes/limites`, envía
+/// `persistir=true` (guarda como `vision_ai` en PostgreSQL y actualiza
+/// historial y `peso_actual_kg`) o `persistir=false` (solo vista previa de
+/// referencia, sin precargar el formulario manual).
 class CapturaCenitalScreen extends ConsumerStatefulWidget {
   final PorcinoEntity porcino;
+  final VoidCallback? onPesajeGuardado;
 
   const CapturaCenitalScreen({
     super.key,
     required this.porcino,
+    this.onPesajeGuardado,
   });
 
   @override
@@ -215,15 +219,10 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     }
   }
 
-  /// D1: la hora y el `id_local` se fijan al capturar; "Reintentar" tras un
-  /// tiempo de espera agotado reenvía la misma foto con los mismos valores.
-  Future<void> _analyzeImageFile(
-    File imageFile, {
-    DateTime? capturadaEnPrevia,
-    String? idLocalPrevio,
-  }) async {
-    final capturadaEn = capturadaEnPrevia ?? DateTime.now();
-    final idLocal = idLocalPrevio ?? const Uuid().v4();
+  /// D1: la hora UTC, `persistir` y el `id_local` se fijan al capturar dentro de
+  /// [WeightNotifier.estimarConIa]; si hay timeout queda congelada la operación
+  /// para reintentar con el mismo `id_local`.
+  Future<void> _analyzeImageFile(File imageFile) async {
     setState(() {
       _capturedImage = imageFile;
       _isProcessing = true;
@@ -235,39 +234,53 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           animalUuid: widget.porcino.uuid,
           corralUuid: widget.porcino.corralUuid,
           imageFile: imageFile,
-          persistir: ConfigPesaje.pesajeIaPersistir,
-          tiempoCaptura: capturadaEn,
-          idLocal: idLocal,
         );
 
+    _procesarRespuestaIa(result);
+  }
+
+  Future<void> _reintentarOperacionCongelada() async {
+    if (_isProcessing) return;
+    setState(() {
+      _isProcessing = true;
+      _estimationResult = null;
+    });
+    final result =
+        await ref.read(weightNotifierProvider.notifier).reintentarEstimacionIa();
+    _procesarRespuestaIa(result);
+  }
+
+  void _cancelarOperacionCongelada() {
+    ref.read(weightNotifierProvider.notifier).cancelarReintentoIa();
+  }
+
+  void _procesarRespuestaIa(IaWeightEstimationResult? result) {
     if (!mounted) return;
 
     if (result == null) {
       final state = ref.read(weightNotifierProvider);
       final errMsg = state.errorMessage ??
           'No se pudo detectar el ejemplar en la fotografía. Intente nuevamente.';
-      final sinRespuesta = state.idLocalPendiente == idLocal;
+      final sinRespuesta = state.operacionIaPendiente != null;
       setState(() => _isProcessing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(errMsg),
-          backgroundColor:
-              sinRespuesta ? AppColors.warningOrange : AppColors.alertRedDark,
-          duration: Duration(seconds: sinRespuesta ? 12 : 5),
-          action: sinRespuesta
-              ? SnackBarAction(
-                  label: 'Reintentar',
-                  textColor: Colors.white,
-                  onPressed: () => _analyzeImageFile(
-                    imageFile,
-                    capturadaEnPrevia: capturadaEn,
-                    idLocalPrevio: idLocal,
-                  ),
-                )
-              : null,
-        ),
-      );
+      if (!sinRespuesta) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errMsg),
+            backgroundColor: AppColors.alertRedDark,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
       return;
+    }
+
+    if (result.persistido || result.metodo == 'cola_offline') {
+      ref.read(animalsNotifierProvider.notifier).fetchPorcinos();
+      ref.invalidate(historialPesajesProvider);
+      ref.invalidate(porcinoDetailProvider);
+      ref.read(syncNotifierProvider.notifier).refreshQueue();
+      widget.onPesajeGuardado?.call();
     }
 
     setState(() {
@@ -335,6 +348,10 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
 
   @override
   Widget build(BuildContext context) {
+    final weightState = ref.watch(weightNotifierProvider);
+    final limites = ref.watch(limitesPesajeEfectivosProvider);
+    final pendienteTimeout = weightState.operacionIaPendiente;
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -347,7 +364,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           fontWeight: FontWeight.w700,
         ),
         title: Text(
-          ConfigPesaje.modoRecoleccion
+          limites.modoRecoleccion
               ? 'Foto de referencia • ${widget.porcino.codigo}'
               : 'Pesaje por Cámara • ${widget.porcino.codigo}',
         ),
@@ -378,7 +395,9 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
           ],
         ],
       ),
-      bottomNavigationBar: _buildCaptureControls(),
+      bottomNavigationBar: _buildCaptureControls(
+        tieneReintentoPendiente: pendienteTimeout != null,
+      ),
       body: Stack(
         children: [
           // 1. Vista principal: foto capturada/anotada o cámara en vivo integrada
@@ -425,7 +444,7 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      ConfigPesaje.modoRecoleccion
+                      limites.modoRecoleccion
                           ? 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. La estimación es solo de referencia: el peso que se guarda es el de la báscula.'
                           : 'Toma la foto desde arriba (vista cenital), con el cerdo completo dentro del marco y el lomo de frente a la cámara. Sin señal, la foto queda guardada para sincronizar.',
                       style: const TextStyle(
@@ -440,8 +459,11 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
             ),
           ),
 
-          // 4. Tarjeta de resultado
-          if (_estimationResult != null) _buildResultCard(_estimationResult!),
+          // 4. Tarjeta de operación congelada por timeout o de resultado
+          if (pendienteTimeout != null && !_isProcessing)
+            _buildPendingTimeoutCard(pendienteTimeout, weightState.errorMessage)
+          else if (_estimationResult != null)
+            _buildResultCard(_estimationResult!, limites),
 
           // 5. Indicador de procesamiento
           if (_isProcessing)
@@ -561,7 +583,93 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
     );
   }
 
-  Widget _buildResultCard(IaWeightEstimationResult result) {
+  Widget _buildPendingTimeoutCard(
+    OperacionIaCongelada pendiente,
+    String? detalleError,
+  ) {
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 16,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black45,
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.schedule_send_rounded,
+                    color: AppColors.warningOrange,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Sin respuesta a tiempo para ${widget.porcino.codigo}',
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.slateDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              detalleError ??
+                  'Puede que el servidor ya haya registrado el pesaje. '
+                      'Reintentar envía exactamente la misma captura sin duplicar.',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.slateMuted,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TactileButton(
+              text: 'Reintentar Envío Seguro',
+              icon: Icons.refresh_rounded,
+              onPressed: _reintentarOperacionCongelada,
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _cancelarOperacionCongelada,
+                child: const Text('Cancelar reintento'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResultCard(
+    IaWeightEstimationResult result,
+    LimitesPesaje limites,
+  ) {
+    final esVistaPrevia = !result.persistido;
     return Positioned(
       left: 16,
       right: 16,
@@ -654,11 +762,11 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              ConfigPesaje.modoRecoleccion
-                                  ? 'REFERENCIA IA • NO SE GUARDA'
-                                  : result.persistido
-                                      ? 'PESO IA REGISTRADO • VISTA CENITAL'
-                                      : 'PESO ESTIMADO • VISTA CENITAL',
+                              result.persistido
+                                  ? 'PESO IA REGISTRADO • VISTA CENITAL'
+                                  : limites.modoRecoleccion
+                                      ? 'REFERENCIA IA • NO SE GUARDA'
+                                      : 'VISTA PREVIA IA • NO GUARDADA',
                               style: const TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
@@ -740,22 +848,28 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
                       ),
                     ),
                   ],
-                  if (ConfigPesaje.modoRecoleccion) ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Este valor no se copia al registro: digite el peso que marca la báscula.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.slateDark,
-                      ),
+                  const SizedBox(height: 8),
+                  Text(
+                    esVistaPrevia
+                        ? 'Este valor no se copia al registro: digite el peso que marca la báscula.'
+                        : 'Pesaje registrado en el historial y peso actual actualizado.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: esVistaPrevia
+                          ? AppColors.slateDark
+                          : AppColors.primaryDark,
                     ),
-                  ],
+                  ),
                   const SizedBox(height: 12),
                   // D3: ningún peso calculado por IA llega a `/pesajes/manual`.
                   TactileButton(
-                    text: 'Volver al Pesaje de Báscula',
-                    icon: Icons.scale_rounded,
+                    text: esVistaPrevia
+                        ? 'Volver al Pesaje de Báscula'
+                        : 'Finalizar Pesaje IA',
+                    icon: esVistaPrevia
+                        ? Icons.scale_rounded
+                        : Icons.check_circle_rounded,
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
@@ -765,8 +879,9 @@ class _CapturaCenitalScreenState extends ConsumerState<CapturaCenitalScreen>
   }
 
   /// Barra de captura ubicada debajo del visor y protegida por SafeArea.
-  Widget _buildCaptureControls() {
-    final canCapture = !_isCapturing && !_isProcessing;
+  Widget _buildCaptureControls({bool tieneReintentoPendiente = false}) {
+    final canCapture =
+        !_isCapturing && !_isProcessing && !tieneReintentoPendiente;
     return Container(
       color: Colors.black,
       child: SafeArea(

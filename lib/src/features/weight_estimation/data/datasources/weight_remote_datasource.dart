@@ -148,13 +148,17 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
                 'No se detectó ningún ejemplar porcino en la imagen.',
           );
         }
+        final persistido = data['persistido'] as bool? ?? false;
         return IaWeightEstimationResult(
           porcinoId: porcinoId,
           pesoEstimado: (data['peso_estimado_kg'] as num?)?.toDouble() ??
               (data['peso_estimado'] as num?)?.toDouble() ??
               0.0,
           unidad: data['unidad'] as String? ?? 'kg',
-          metodo: data['metodo'] as String? ?? (data['fuente'] as String? ?? 'ia_vision'),
+          metodo: data['metodo'] as String? ??
+              (persistido
+                  ? 'vision_ai'
+                  : (data['fuente'] as String? ?? 'ia_vision')),
           fecha: DateTime.tryParse(data['tiempo_registro']?.toString() ??
                   data['fecha']?.toString() ??
                   '') ??
@@ -166,7 +170,9 @@ class WeightRemoteDataSourceImpl implements WeightRemoteDataSource {
           anchoCm: (data['ancho_cm'] as num?)?.toDouble(),
           imagenAnotadaBase64: data['imagen_anotada_base64'] as String?,
           anguloVista: data['angulo_vista'] as String?,
-          persistido: data['persistido'] as bool? ?? false,
+          persistido: persistido,
+          idRegistroPersistido: _textoONulo(data['id_registro_persistido']),
+          pesoActualKg: (data['peso_actual_kg'] as num?)?.toDouble(),
           metodoCalibracion: data['metodo_calibracion']?.toString(),
           advertencia: _textoONulo(data['advertencia']),
           reintento: data['reintento'] as bool? ?? false,

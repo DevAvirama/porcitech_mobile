@@ -84,7 +84,7 @@ class _AlimentacionEInventarioPorcitechState
     }
 
     final ok = await ref.read(feedingNotifierProvider.notifier).registrarRacion(
-          corralUuid: corral.uuid ?? corral.id,
+          corralId: corral.id,
           corralCodigo: corral.codigo,
           alimentoItemId: alimento.id,
           alimentoNombre: alimento.nombre,

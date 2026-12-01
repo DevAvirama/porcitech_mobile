@@ -56,7 +56,8 @@ class SyncRemoteDataSourceImpl implements SyncRemoteDataSource {
         return ApiConstants.eventosReproductivos;
       case '/reproduccion/destetes':
         return ApiConstants.destetes;
-      case '/alimentacion/raciones':
+      case '/api/v1${ApiConstants.raciones}':
+      case ApiConstants.raciones:
         return ApiConstants.raciones;
       case '/pesajes/vision':
         return ApiConstants.iaEstimarPeso;

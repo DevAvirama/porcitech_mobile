@@ -53,6 +53,7 @@ class WeightRepositoryImpl implements WeightRepository {
     required String tipo,
     String? observaciones,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     // D1: un solo `id_local` por pesaje confirmado, igual en línea y en cola.
     final idLocalEvento = idLocal ?? const Uuid().v4();
@@ -65,10 +66,12 @@ class WeightRepositoryImpl implements WeightRepository {
 
     // D8: null solo si el animal se creó sin conexión y aún no se sincroniza;
     // entonces el pesaje se encola con la referencia local.
-    final resolvedAnimalUuid =
-        animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
-    final resolvedCorralUuid =
-        corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
+    final resolvedAnimalUuid = referenciasResueltas
+        ? animalUuid
+        : animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid = referenciasResueltas
+        ? corralUuid
+        : corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
     final offlinePayload = <String, dynamic>{
       'id_cerdo': ?resolvedAnimalUuid,
       if (resolvedAnimalUuid == null) '_local_animal_ref': porcinoId,
@@ -130,16 +133,20 @@ class WeightRepositoryImpl implements WeightRepository {
     required File imagenCenital,
     bool persistir = true,
     DateTime? tiempoCaptura,
+    double? tamanoMarcadorCm,
     String? idLocal,
+    bool referenciasResueltas = false,
   }) async {
     final idLocalEvento = idLocal ?? const Uuid().v4();
     // Hora de la foto en el dispositivo (D5): se fija aquí y no al sincronizar.
     final capturadaEn = tiempoCaptura ?? DateTime.now();
-    final tamanoMarcadorCm = cacheService.getTamanoMarcadorCm();
-    final resolvedAnimalUuid =
-        animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
-    final resolvedCorralUuid =
-        corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
+    final ladoMarcadorCm = tamanoMarcadorCm ?? cacheService.getTamanoMarcadorCm();
+    final resolvedAnimalUuid = referenciasResueltas
+        ? animalUuid
+        : animalUuid ?? cacheService.resolverUuidServidorAnimal(porcinoId);
+    final resolvedCorralUuid = referenciasResueltas
+        ? corralUuid
+        : corralUuid ?? cacheService.resolverCorralUuidDeAnimal(porcinoId);
 
     Future<IaWeightEstimationResult> queueOfflinePhoto() async {
       final offlinePayload = <String, dynamic>{
@@ -151,7 +158,7 @@ class WeightRepositoryImpl implements WeightRepository {
         'angulo_vista': ApiConstants.anguloVistaCenital,
         'modo_movil': 'true',
         'marcador_requerido': 'true',
-        'tamano_marcador_cm': tamanoMarcadorCm.toString(),
+        'tamano_marcador_cm': ladoMarcadorCm.toString(),
         'tiempo_captura': instanteUtc(capturadaEn),
         'id_local': idLocalEvento,
       };
@@ -190,9 +197,16 @@ class WeightRepositoryImpl implements WeightRepository {
         imagenCenital: imagenCenital,
         persistir: persistir,
         tiempoCaptura: capturadaEn,
-        tamanoMarcadorCm: tamanoMarcadorCm,
+        tamanoMarcadorCm: ladoMarcadorCm,
         idLocal: idLocalEvento,
       );
+      if (result.persistido) {
+        await _actualizarAnimalPersistidoEnCache(
+          porcinoId: porcinoId,
+          animalUuid: resolvedAnimalUuid,
+          resultado: result,
+        );
+      }
       return Right(result);
     } on ResponseTimeoutException catch (e) {
       return Left(RespuestaPendienteFailure(e.message, idLocalEvento));
@@ -209,6 +223,46 @@ class WeightRepositoryImpl implements WeightRepository {
       return Right(queued);
     } catch (e) {
       return Left(UnexpectedFailure(e.toString()));
+    }
+  }
+
+  Future<void> _actualizarAnimalPersistidoEnCache({
+    required String porcinoId,
+    required String? animalUuid,
+    required IaWeightEstimationResult resultado,
+  }) async {
+    final cached = cacheService.getCachedJson(cacheService.keyCachedAnimals);
+    if (cached is! List) return;
+    final nuevoPesoActual = resultado.pesoActualKg ?? resultado.pesoEstimado;
+    bool cambiado = false;
+    final actualizados = cached.whereType<Map<String, dynamic>>().map((raw) {
+      final id = raw['id']?.toString();
+      final uuid = raw['uuid']?.toString();
+      final localRef = raw['local_ref']?.toString();
+      final coincide = id == porcinoId ||
+          localRef == porcinoId ||
+          (animalUuid != null && (id == animalUuid || uuid == animalUuid));
+      if (!coincide) return raw;
+      cambiado = true;
+      final curvaActual = (raw['curva_crecimiento'] is List)
+          ? List<dynamic>.from(raw['curva_crecimiento'] as List)
+          : <dynamic>[];
+      if (!resultado.reintento) {
+        curvaActual.add({
+          'fecha': resultado.fecha.toUtc().toIso8601String(),
+          'peso_kg': resultado.pesoEstimado,
+          'metodo': 'vision_ai',
+        });
+      }
+      return <String, dynamic>{
+        ...raw,
+        'peso_actual_kg': nuevoPesoActual,
+        'peso_actual': nuevoPesoActual,
+        'curva_crecimiento': curvaActual,
+      };
+    }).toList();
+    if (cambiado) {
+      await cacheService.cacheJson(cacheService.keyCachedAnimals, actualizados);
     }
   }
 }
