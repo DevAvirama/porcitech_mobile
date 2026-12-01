@@ -4,7 +4,7 @@ class DashboardSummaryModel extends DashboardSummaryEntity {
   const DashboardSummaryModel({
     required super.totalPorcinos,
     super.totalCorralesActivos = 0,
-    super.pesoPromedioGranjaKg = 0.0,
+    super.pesoPromedioGranjaKg,
     required super.alertasSanitarias,
     super.alertasInventarioStock = 0,
     super.tasaOcupacionPorcentaje = 0.0,
@@ -27,11 +27,11 @@ class DashboardSummaryModel extends DashboardSummaryEntity {
         ? json['distribucion_etapas'] as Map<String, dynamic>
         : <String, dynamic>{};
 
-    final rawGmd = (json['gmd_promedio_kg'] as num?)?.toDouble() ??
-        (json['gdp_promedio'] as num?)?.toDouble();
-    final double gdpGramoDia = rawGmd != null
-        ? (rawGmd > 0 && rawGmd < 10.0 ? rawGmd * 1000.0 : rawGmd)
-        : 0.0;
+    // La API usa kg/día y las copias anteriores de la caché usan g/día.
+    final gmdKgDia = json['gmd_promedio_kg'] as num?;
+    final gdpGramoDia = json.containsKey('gmd_promedio_kg')
+        ? (gmdKgDia == null ? null : gmdKgDia * 1000.0)
+        : (json['gdp_promedio'] as num?)?.toDouble();
 
     final int cebaCount = ((dist['ceba'] as num?)?.toInt() ?? 0) +
         ((dist['engorde'] as num?)?.toInt() ?? 0) +
@@ -62,7 +62,7 @@ class DashboardSummaryModel extends DashboardSummaryEntity {
           0,
       totalCorralesActivos: (json['total_corrales_activos'] as num?)?.toInt() ?? 0,
       pesoPromedioGranjaKg:
-          (json['peso_promedio_granja_kg'] as num?)?.toDouble() ?? 0.0,
+          (json['peso_promedio_granja_kg'] as num?)?.toDouble(),
       alertasSanitarias: (json['alertas_sanitarias'] as num?)?.toInt() ?? 0,
       alertasInventarioStock:
           (json['alertas_inventario_stock'] as num?)?.toInt() ?? 0,

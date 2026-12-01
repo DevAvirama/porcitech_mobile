@@ -44,14 +44,14 @@ class RecentActivityEntity extends Equatable {
 class DashboardSummaryEntity extends Equatable {
   final int totalPorcinos;
   final int totalCorralesActivos;
-  final double pesoPromedioGranjaKg;
+  final double? pesoPromedioGranjaKg;
   final int alertasSanitarias;
   final int alertasInventarioStock;
   final double tasaOcupacionPorcentaje;
   final int porcinosEnCeba;
   final int hembrasGestacion;
   final int partosMes;
-  final double gdpPromedioGramoDia;
+  final double? gdpPromedioGramoDia;
   final int registrosPendientesSync;
   final List<DashboardAlertEntity> alertas;
   final List<RecentActivityEntity> actividadReciente;
@@ -59,7 +59,7 @@ class DashboardSummaryEntity extends Equatable {
   const DashboardSummaryEntity({
     required this.totalPorcinos,
     this.totalCorralesActivos = 0,
-    this.pesoPromedioGranjaKg = 0.0,
+    this.pesoPromedioGranjaKg,
     required this.alertasSanitarias,
     this.alertasInventarioStock = 0,
     this.tasaOcupacionPorcentaje = 0.0,
