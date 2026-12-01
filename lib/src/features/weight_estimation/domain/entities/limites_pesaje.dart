@@ -1,14 +1,16 @@
 import 'package:equatable/equatable.dart';
 
-/// D7-MOV: rango de peso que acepta el servidor (`GET /pesajes/limites`).
+/// D7-MOV / V11-MOV: límites de peso y flags de persistencia IA que aplica el
+/// servidor (`GET /pesajes/limites`).
 ///
 /// Se guarda en caché para validar sin red; si nunca se descargó se usa
-/// [LimitesPesaje.respaldo] (0,5–500 kg, los mismos valores del backend).
+/// [LimitesPesaje.respaldo] (0,5–500 kg y `movil_pesaje_ia_persistir: false`).
 class LimitesPesaje extends Equatable {
   final double pesoMinKg;
   final double pesoMaxKg;
   final int? margenFuturoCapturaMin;
   final String? zonaHorariaGranja;
+  final bool movilPesajeIaPersistir;
 
   /// `true` si los valores son el respaldo local y no vienen del servidor.
   final bool esRespaldo;
@@ -18,14 +20,20 @@ class LimitesPesaje extends Equatable {
     required this.pesoMaxKg,
     this.margenFuturoCapturaMin,
     this.zonaHorariaGranja,
+    this.movilPesajeIaPersistir = false,
     this.esRespaldo = false,
   });
 
   static const LimitesPesaje respaldo = LimitesPesaje(
     pesoMinKg: 0.5,
     pesoMaxKg: 500.0,
+    movilPesajeIaPersistir: false,
     esRespaldo: true,
   );
+
+  /// `true` cuando las fotos de IA son solo vista previa de referencia
+  /// (`movil_pesaje_ia_persistir == false`).
+  bool get modoRecoleccion => !movilPesajeIaPersistir;
 
   /// Rango cerrado, igual que `peso_en_rango` del backend.
   bool admite(double pesoKg) => pesoKg >= pesoMinKg && pesoKg <= pesoMaxKg;
@@ -41,6 +49,7 @@ class LimitesPesaje extends Equatable {
       pesoMaxKg: max,
       margenFuturoCapturaMin: (json['margen_futuro_captura_min'] as num?)?.toInt(),
       zonaHorariaGranja: json['zona_horaria_granja']?.toString(),
+      movilPesajeIaPersistir: json['movil_pesaje_ia_persistir'] == true,
     );
   }
 
@@ -49,9 +58,16 @@ class LimitesPesaje extends Equatable {
         'peso_max_kg': pesoMaxKg,
         'margen_futuro_captura_min': margenFuturoCapturaMin,
         'zona_horaria_granja': zonaHorariaGranja,
+        'movil_pesaje_ia_persistir': movilPesajeIaPersistir,
       };
 
   @override
-  List<Object?> get props =>
-      [pesoMinKg, pesoMaxKg, margenFuturoCapturaMin, zonaHorariaGranja, esRespaldo];
+  List<Object?> get props => [
+        pesoMinKg,
+        pesoMaxKg,
+        margenFuturoCapturaMin,
+        zonaHorariaGranja,
+        movilPesajeIaPersistir,
+        esRespaldo,
+      ];
 }
